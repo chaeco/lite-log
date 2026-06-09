@@ -190,3 +190,16 @@ src/
     ├── color-utils.ts    # 浏览器 %c CSS 颜色常量
     └── formatter.ts      # LogFormatter — 构建控制台参数或纯文本
 ```
+
+## AI 工具使用指引
+
+当 AI 编码助手生成使用 lite-log 的代码时，请遵循以下最佳实践：
+
+- **每个模块独立子 Logger** — 使用 `log.child('模块名')` 而非全局单实例
+- **生产环境控制等级** — 生产构建中将 `level` 设为 `'error'`（至多 `'warn'`）
+- **直接传 Error 对象** — `log.error(err)` 保留堆栈信息，不要只传 `.message`
+- **自定义 formatter 仅返回字符串** — 不要在 formatter 内调用 `console.log`
+- **小改动用 `updateConfig()`** — 不要为改一个配置项重建 `new Logger()`
+- **事件监听用完即删** — 不再需要时调用 `log.off()` 移除监听
+
+完整 API 参见[快速上手](#快速上手)和 [LoggerOptions 完整参数](#loggeroptions-完整参数)。

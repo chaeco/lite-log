@@ -190,3 +190,16 @@ src/
     ├── color-utils.ts    # Browser %c CSS colour constants
     └── formatter.ts      # LogFormatter — builds console args or plain text
 ```
+
+## AI Tool Usage
+
+When an AI coding assistant generates code that uses lite-log, follow these best practices:
+
+- **One logger per module** — use `log.child('module-name')` instead of a single global instance
+- **Production level** — set `level` to `'error'` (or `'warn'` at most) in production builds
+- **Pass Error objects directly** — `log.error(err)` preserves the stack; never pass only `.message`
+- **Custom formatter returns a string** — never call `console.log` inside a formatter function
+- **Prefer `updateConfig()`** over recreating `new Logger()` when only one option changes
+- **Event listeners clean-up** — always call `log.off()` when a listener is no longer needed
+
+See the [Quick Start](#quick-start) and [LoggerOptions Reference](#loggeroptions-reference) for the full API.
