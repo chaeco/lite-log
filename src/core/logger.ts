@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import {
   LogLevel,
   LoggerOptions,
@@ -13,6 +12,14 @@ import { CallerInfoHelper } from '../utils/caller-info';
 import { LogFormatter } from '../utils/formatter';
 
 /**
+ * Logger 依赖注入接口
+ */
+export interface LoggerDependencies {
+  callerInfoHelper?: CallerInfoHelper;
+  formatter?: LogFormatter;
+}
+
+/**
  * 日志器主类
  * @remarks
  * 扁平结构，无继承。支持多级别日志、浏览器彩色控制台输出、事件钩子与子 Logger。
@@ -22,7 +29,7 @@ export class Logger {
   private readonly name: string | undefined;
   private consoleEnabled: boolean;
   private readonly formatter: LogFormatter;
-  private readonly callerInfoHelper = new CallerInfoHelper();
+  private readonly callerInfoHelper: CallerInfoHelper;
   private errorHandling: ErrorHandlingOptions = {};
   private readonly eventHandlers: Map<LoggerEventType, LoggerEventHandler[]> = new Map();
   private readonly levelPriority: Record<LogLevel, number> = {
@@ -33,39 +40,43 @@ export class Logger {
     silent: 999,
   };
 
-  constructor(options: LoggerOptions = {}) {
+  constructor(options: LoggerOptions = {}, deps?: LoggerDependencies) {
     this.level = options.level ?? 'info';
     this.name = options.name;
 
     this.consoleEnabled = options.console?.enabled ?? true;
 
-    this.formatter = new LogFormatter({
-      consoleColors: options.console?.colors ?? true,
-      consoleTimestamp: options.console?.timestamp ?? true,
-      onError: (e, ctx) => this.callOnError(e, ctx),
-      format: {
-        timestampFormat: options.format?.timestampFormat ?? 'time',
-        formatter: options.format?.formatter,
-        includeStack: options.format?.includeStack ?? true,
-        includeName: options.format?.includeName ?? true,
-      },
-    });
+    this.callerInfoHelper = deps?.callerInfoHelper ?? new CallerInfoHelper();
+
+    this.formatter =
+      deps?.formatter ??
+      new LogFormatter({
+        consoleColors: options.console?.colors ?? true,
+        consoleTimestamp: options.console?.timestamp ?? true,
+        onError: (e, ctx) => this.callOnError(e, ctx),
+        format: {
+          timestampFormat: options.format?.timestampFormat ?? 'time',
+          formatter: options.format?.formatter,
+          includeStack: options.format?.includeStack ?? true,
+          includeName: options.format?.includeName ?? true,
+        },
+      });
 
     if (options.errorHandling) this.configureErrorHandling(options.errorHandling);
   }
 
   // ─── 核心日志方法 ─────────────────────────────────────────
 
-  debug(...args: any[]): void {
+  debug(...args: unknown[]): void {
     this.log('debug', ...args);
   }
-  info(...args: any[]): void {
+  info(...args: unknown[]): void {
     this.log('info', ...args);
   }
-  warn(...args: any[]): void {
+  warn(...args: unknown[]): void {
     this.log('warn', ...args);
   }
-  error(...args: any[]): void {
+  error(...args: unknown[]): void {
     this.log('error', ...args);
   }
 
@@ -98,10 +109,10 @@ export class Logger {
     if (options.level !== undefined) this.setLevel(options.level);
     if (options.console !== undefined) {
       this.consoleEnabled = options.console.enabled ?? this.consoleEnabled;
-      this.formatter.settings.consoleColors =
-        options.console.colors ?? this.formatter.settings.consoleColors;
-      this.formatter.settings.consoleTimestamp =
-        options.console.timestamp ?? this.formatter.settings.consoleTimestamp;
+      if (options.console.colors !== undefined)
+        this.formatter.setConsoleColors(options.console.colors);
+      if (options.console.timestamp !== undefined)
+        this.formatter.setConsoleTimestamp(options.console.timestamp);
     }
     if (options.format) this.configureFormat(options.format);
     if (options.errorHandling) this.configureErrorHandling(options.errorHandling);
@@ -123,13 +134,21 @@ export class Logger {
 
   // ─── 子 Logger ───────────────────────────────────────────
 
-  child(name: string, options?: Pick<LoggerOptions, 'level' | 'format' | 'errorHandling'>): Logger {
-    const { consoleColors, consoleTimestamp, format } = this.formatter.settings;
+  child(
+    name: string,
+    options?: Pick<LoggerOptions, 'level' | 'format' | 'errorHandling' | 'console'>
+  ): Logger {
+    const format = this.formatter.getFormatSettings();
     return new Logger({
       level: options?.level ?? this.level,
       name: this.name ? `${this.name}:${name}` : name,
-      console: { enabled: this.consoleEnabled, colors: consoleColors, timestamp: consoleTimestamp },
-      format: options?.format ?? { ...format },
+      console: {
+        enabled: options?.console?.enabled ?? this.consoleEnabled,
+        colors: options?.console?.colors ?? this.formatter.consoleColors,
+        timestamp: options?.console?.timestamp ?? this.formatter.consoleTimestamp,
+      },
+      // 合并父级格式，避免子 Logger 的 `{ format: { includeStack: false } }` 丢失父级自定义 formatter
+      format: options?.format ? { ...format, ...options.format } : { ...format },
       errorHandling: options?.errorHandling ?? { ...this.errorHandling },
     });
   }
@@ -150,7 +169,7 @@ export class Logger {
     return this.levelPriority[level] >= this.levelPriority[this.level];
   }
 
-  private emitEvent(type: LoggerEventType, message: string, data?: any): void {
+  private emitEvent(type: LoggerEventType, message: string, data?: unknown): void {
     const handlers = this.eventHandlers.get(type);
     if (!handlers?.length) return;
     const event: LoggerEvent = {
@@ -171,7 +190,7 @@ export class Logger {
   private createLogEntry(
     level: LogLevel,
     message: string,
-    data?: any,
+    data?: unknown,
     callerInfo?: { file?: string; line?: number }
   ): LogEntry {
     const { file, line } = callerInfo ?? {};
@@ -190,16 +209,17 @@ export class Logger {
   private writeToConsole(entry: LogEntry): void {
     if (!this.consoleEnabled) return;
     const parts = this.formatter.formatConsoleMessage(entry);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const fn: (...a: any[]) => void =
       entry.level === 'error' ? console.error : entry.level === 'warn' ? console.warn : console.log;
     fn(...parts);
   }
 
-  private log(level: LogLevel, ...args: any[]): void {
+  private log(level: LogLevel, ...args: unknown[]): void {
     if (!this.shouldLog(level)) return;
 
     let message: string;
-    let data: any;
+    let data: unknown;
 
     if (args.length === 0) {
       message = '';
@@ -209,16 +229,13 @@ export class Logger {
       data = args.length === 2 ? args[1] : args.length > 2 ? args.slice(1) : undefined;
     } else if (args[0] instanceof Error) {
       message = args[0].message || String(args[0]);
-      data =
-        args.length > 1
-          ? { error: args[0], additionalData: args.length === 2 ? args[1] : args.slice(1) }
-          : args[0];
+      data = args.length > 1 ? { error: args[0], additionalData: args.slice(1) } : args[0];
     } else {
       message = '';
       data = args.length === 1 ? args[0] : args;
     }
 
-    const includeStack = this.formatter.settings.format.includeStack;
+    const includeStack = this.formatter.getFormatSettings().includeStack;
     const callerInfo = includeStack ? this.callerInfoHelper.getCallerInfo() : undefined;
     const entry = this.createLogEntry(level, message, data, callerInfo);
     this.writeToConsole(entry);

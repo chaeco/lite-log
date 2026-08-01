@@ -178,6 +178,50 @@ describe('Logger', () => {
     });
   });
 
+  // ─── Error 参数完整链路集成测试 ──────────────────────────
+
+  describe('Error argument integration', () => {
+    it('extracts Error message as log message in plain text mode', () => {
+      const log = new Logger({ level: 'debug', console: { colors: false } });
+      const err = new Error('connection timeout');
+      log.error(err);
+      const output = (console.error as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
+      expect(output).toContain('connection timeout');
+    });
+
+    it('Error with single data argument produces additionalData array', () => {
+      const log = new Logger({ level: 'debug', console: { colors: false } });
+      const err = new Error('test');
+      log.error(err, { ctx: 'db' });
+      const output = (console.error as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
+      // additionalData 应始终为数组，JSON 序列化后应为 [{"ctx":"db"}]
+      expect(output).toContain('"additionalData"');
+      expect(output).toContain('"ctx"');
+      expect(output).toContain('"db"');
+    });
+
+    it('Error with multiple extra arguments produces additionalData array', () => {
+      const log = new Logger({ level: 'debug', console: { colors: false } });
+      const err = new Error('test');
+      log.error(err, 'a', 'b', 'c');
+      const output = (console.error as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
+      // additionalData 应为 ["a","b","c"]
+      expect(output).toContain('"additionalData"');
+      expect(output).toContain('"a"');
+      expect(output).toContain('"b"');
+      expect(output).toContain('"c"');
+    });
+
+    it('Error object appears in color mode data arg', () => {
+      const log = new Logger({ level: 'debug', console: { colors: true } });
+      const err = new Error('color-mode-test');
+      log.error(err);
+      const callArgs = (console.error as ReturnType<typeof vi.fn>).mock.calls[0];
+      // 彩色模式下，最后一个参数应为 Error 对象本身
+      expect(callArgs[callArgs.length - 1]).toBe(err);
+    });
+  });
+
   // ─── 事件钩子 ─────────────────────────────────────────────
 
   describe('event hooks', () => {

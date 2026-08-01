@@ -54,8 +54,7 @@ export interface LogEntry {
   /** 调用者行号 */
   line?: number;
   /** 附加数据 */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  data?: any;
+  data?: unknown;
 }
 
 /**
@@ -79,8 +78,7 @@ export interface LoggerEvent {
   /** 事件发生的时间戳 */
   timestamp: string;
   /** 事件的附加数据 */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  data?: any;
+  data?: unknown;
 }
 
 /**

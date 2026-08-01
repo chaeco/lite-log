@@ -1,5 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
 import { LogEntry, FormatOptions } from '../core/types';
 import { ColorUtils } from './color-utils';
 
@@ -42,10 +40,38 @@ function formatTimestamp(ts: string, fmt: 'iso' | 'time' | 'datetime'): string {
  * - `formatMessage`: 返回纯文本字符串，用于 MemoryTransport 等场景。
  */
 export class LogFormatter {
-  settings: FormatterSettings;
+  private settings: FormatterSettings;
 
   constructor(settings: FormatterSettings) {
     this.settings = settings;
+  }
+
+  /** 获取控制台是否启用颜色 */
+  get consoleColors(): boolean {
+    return this.settings.consoleColors;
+  }
+  /** 设置控制台是否启用颜色 */
+  setConsoleColors(enabled: boolean): void {
+    this.settings.consoleColors = enabled;
+  }
+
+  /** 获取控制台是否启用时间戳 */
+  get consoleTimestamp(): boolean {
+    return this.settings.consoleTimestamp;
+  }
+  /** 设置控制台是否启用时间戳 */
+  setConsoleTimestamp(enabled: boolean): void {
+    this.settings.consoleTimestamp = enabled;
+  }
+
+  /** 获取格式化配置的只读快照 */
+  getFormatSettings(): Readonly<FormatterSettings['format']> {
+    return this.settings.format;
+  }
+
+  /** 设置错误回调 */
+  setOnError(handler: (error: Error, context: string) => void): void {
+    this.settings.onError = handler;
   }
 
   /** 更新格式化选项（支持部分更新） */
@@ -83,7 +109,7 @@ export class LogFormatter {
    * 彩色模式：`[formatStr, ...cssStyles]`，用于 `console.log(...parts)`。
    * 无色模式：`[plainText]`。
    */
-  formatConsoleMessage(entry: LogEntry): string[] {
+  formatConsoleMessage(entry: LogEntry): unknown[] {
     const { consoleColors, consoleTimestamp, format } = this.settings;
 
     if (format.formatter) {
@@ -165,16 +191,17 @@ export class LogFormatter {
   }
 
   /** 安全 JSON 序列化，处理循环引用及 Error 对象的不可枚举属性 */
-  private safeStringify(obj: any, indent?: number): string {
+  private safeStringify(obj: unknown): string {
     if (obj === null || typeof obj !== 'object') return String(obj);
 
     // Error 的 message/name/stack 均为不可枚举属性，JSON.stringify 会返回 {}
     if (obj instanceof Error) return `[${obj.name}: ${obj.message}]`;
 
     try {
-      const seen = new WeakSet();
+      const seen = new WeakSet<object>();
       return JSON.stringify(
         obj,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (_key: string, value: any) => {
           if (value instanceof Error) return `[${value.name}: ${value.message}]`;
           if (typeof value === 'object' && value !== null) {
@@ -182,8 +209,7 @@ export class LogFormatter {
             seen.add(value);
           }
           return value;
-        },
-        indent
+        }
       );
     } catch {
       try {
