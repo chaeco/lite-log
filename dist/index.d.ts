@@ -51,7 +51,7 @@ interface LogEntry {
     /** 调用者行号 */
     line?: number;
     /** 附加数据 */
-    data?: any;
+    data?: unknown;
 }
 /**
  * Logger 事件类型
@@ -72,7 +72,7 @@ interface LoggerEvent {
     /** 事件发生的时间戳 */
     timestamp: string;
     /** 事件的附加数据 */
-    data?: any;
+    data?: unknown;
 }
 /**
  * 日志格式化配置选项
@@ -97,6 +97,96 @@ interface ErrorHandlingOptions {
     onError?: (error: Error, context: string) => void;
 }
 
+declare class CallerInfoHelper {
+    private readonly cache;
+    private readonly maxCacheSize;
+    constructor(maxCacheSize?: number);
+    /**
+     * 判断栈帧行是否属于 Logger 内部调用
+     * 使用正则提取方法名（不依赖类名前缀），兼容压缩后的生产构建
+     */
+    private isInternalFrame;
+    /**
+     * 获取当前调用者的文件路径和行号
+     */
+    getCallerInfo(): {
+        file?: string;
+        line?: number;
+    };
+    /** 清除缓存 */
+    clearCache(): void;
+    /** 获取缓存大小（调试用） */
+    getCacheSize(): number;
+    /**
+     * 53 位非加密哈希（双 32 位混合）
+     * 参考：https://stackoverflow.com/a/52171480
+     */
+    private simpleHash;
+    /** LRU 缓存写入：满时淘汰最旧项 */
+    private cacheResult;
+}
+
+/** 格式化器运行时配置 */
+interface FormatterSettings {
+    consoleTimestamp: boolean;
+    consoleColors: boolean;
+    /** logger 内部发生错误时的回调（如自定义 formatter 抛出异常） */
+    onError?: (error: Error, context: string) => void;
+    format: {
+        timestampFormat: 'iso' | 'time' | 'datetime';
+        formatter?: (entry: LogEntry) => string;
+        includeStack: boolean;
+        includeName: boolean;
+    };
+}
+/**
+ * 日志格式化器
+ * @internal
+ * 负责将 LogEntry 转换为可输出的字符串。
+ * - `formatConsoleMessage`: 返回 `string[]`，第 0 项为
+ *   带 %c 占位符的格式串，后续项为对应 CSS 样式字符串（浏览器彩色模式）；
+ *   无色模式下返回单元素数组 `[plainText]`。
+ * - `formatMessage`: 返回纯文本字符串，用于 MemoryTransport 等场景。
+ */
+declare class LogFormatter {
+    private settings;
+    constructor(settings: FormatterSettings);
+    /** 获取控制台是否启用颜色 */
+    get consoleColors(): boolean;
+    /** 设置控制台是否启用颜色 */
+    setConsoleColors(enabled: boolean): void;
+    /** 获取控制台是否启用时间戳 */
+    get consoleTimestamp(): boolean;
+    /** 设置控制台是否启用时间戳 */
+    setConsoleTimestamp(enabled: boolean): void;
+    /** 获取格式化配置的只读快照 */
+    getFormatSettings(): Readonly<FormatterSettings['format']>;
+    /** 设置错误回调 */
+    setOnError(handler: (error: Error, context: string) => void): void;
+    /** 更新格式化选项（支持部分更新） */
+    updateFormat(options: Partial<FormatOptions>): void;
+    /**
+     * 格式化为纯文本字符串（适合 MemoryTransport 等记录场景）
+     */
+    formatMessage(entry: LogEntry): string;
+    /**
+     * 格式化为控制台输出参数数组。
+     * 彩色模式：`[formatStr, ...cssStyles]`，用于 `console.log(...parts)`。
+     * 无色模式：`[plainText]`。
+     */
+    formatConsoleMessage(entry: LogEntry): unknown[];
+    private buildPlainText;
+    /** 安全 JSON 序列化，处理循环引用及 Error 对象的不可枚举属性 */
+    private safeStringify;
+}
+
+/**
+ * Logger 依赖注入接口
+ */
+interface LoggerDependencies {
+    callerInfoHelper?: CallerInfoHelper;
+    formatter?: LogFormatter;
+}
 /**
  * 日志器主类
  * @remarks
@@ -111,11 +201,11 @@ declare class Logger {
     private errorHandling;
     private readonly eventHandlers;
     private readonly levelPriority;
-    constructor(options?: LoggerOptions);
-    debug(...args: any[]): void;
-    info(...args: any[]): void;
-    warn(...args: any[]): void;
-    error(...args: any[]): void;
+    constructor(options?: LoggerOptions, deps?: LoggerDependencies);
+    debug(...args: unknown[]): void;
+    info(...args: unknown[]): void;
+    warn(...args: unknown[]): void;
+    error(...args: unknown[]): void;
     setLevel(level: LogLevel): void;
     getLevel(): LogLevel;
     configureFormat(options: Partial<FormatOptions>): void;
@@ -123,7 +213,7 @@ declare class Logger {
     updateConfig(options: LoggerOptions): void;
     on(type: LoggerEventType, handler: LoggerEventHandler): void;
     off(type: LoggerEventType, handler: LoggerEventHandler): void;
-    child(name: string, options?: Pick<LoggerOptions, 'level' | 'format' | 'errorHandling'>): Logger;
+    child(name: string, options?: Pick<LoggerOptions, 'level' | 'format' | 'errorHandling' | 'console'>): Logger;
     private callOnError;
     private shouldLog;
     private emitEvent;
@@ -144,8 +234,9 @@ declare class Logger {
 
 /**
  * 默认 Logger 实例（name: 'app'，level: 'info'）
+ * 附带默认错误处理：开发环境下通过 console.warn 输出 logger 内部错误
  */
 declare const logger: Logger;
 
 export { Logger, logger as default, logger };
-export type { ConsoleOptions, ErrorHandlingOptions, FormatOptions, LogEntry, LogLevel, LoggerEvent, LoggerEventHandler, LoggerEventType, LoggerOptions };
+export type { ConsoleOptions, ErrorHandlingOptions, FormatOptions, LogEntry, LogLevel, LoggerDependencies, LoggerEvent, LoggerEventHandler, LoggerEventType, LoggerOptions };

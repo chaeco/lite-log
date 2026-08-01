@@ -10,10 +10,29 @@
      * 负责从 Error 堆栈中提取调用日志方法的文件路径和行号，并带 LRU 缓存。
      * 兼容浏览器与 Node.js 运行时。
      */
+    /** Logger 内部方法集合（用于栈帧过滤，无需类名前缀以兼容压缩构建） */
+    const INTERNAL_METHODS = new Set([
+        'getCallerInfo',
+        'createLogEntry',
+        'log',
+        'info',
+        'warn',
+        'error',
+        'debug',
+    ]);
     class CallerInfoHelper {
         constructor(maxCacheSize = 500) {
             this.cache = new Map();
             this.maxCacheSize = maxCacheSize;
+        }
+        /**
+         * 判断栈帧行是否属于 Logger 内部调用
+         * 使用正则提取方法名（不依赖类名前缀），兼容压缩后的生产构建
+         */
+        isInternalFrame(line) {
+            // V8 格式: "at ClassName.methodName (file:line:col)" 或 "at methodName (file:line:col)"
+            const match = line.match(/at\s+(?:\w+\.)?(\w+)\s*\(/);
+            return match ? INTERNAL_METHODS.has(match[1]) : false;
         }
         /**
          * 获取当前调用者的文件路径和行号
@@ -24,30 +43,24 @@
             const stack = error.stack;
             if (!stack)
                 return {};
-            const stackHash = this.simpleHash(stack);
-            const cached = this.cache.get(stackHash);
+            const stackLines = stack.split('\n');
+            // 缓存键：哈希 + 前 3 行栈帧原文，消除哈希碰撞窗口
+            const cacheKey = this.simpleHash(stack) + '|' + stackLines.slice(0, 3).join('|');
+            const cached = this.cache.get(cacheKey);
             if (cached) {
                 // refresh order for LRU
-                this.cache.delete(stackHash);
-                this.cache.set(stackHash, cached);
+                this.cache.delete(cacheKey);
+                this.cache.set(cacheKey, cached);
                 return cached;
             }
-            const stackLines = stack.split('\n');
             for (let i = 0; i < stackLines.length; i++) {
                 const line = (_a = stackLines[i]) === null || _a === void 0 ? void 0 : _a.trim();
                 if (!line)
                     continue;
                 if (line.startsWith('Error'))
                     continue;
-                // 跳过所有 logger 内部帧
-                if (line.includes('Logger.log') ||
-                    line.includes('Logger.info') ||
-                    line.includes('Logger.warn') ||
-                    line.includes('Logger.error') ||
-                    line.includes('Logger.debug') ||
-                    line.includes('Logger.createLogEntry') ||
-                    line.includes('getCallerInfo') ||
-                    line.includes('CallerInfoHelper')) {
+                // 跳过所有 logger 内部帧（方法名匹配，不依赖类名前缀）
+                if (this.isInternalFrame(line)) {
                     continue;
                 }
                 // 匹配文件路径和行号（支持 V8 和 SpiderMonkey 格式）
@@ -66,7 +79,7 @@
                             // 非 URL（如 Node.js 绝对路径），保持原样
                         }
                         const result = { file: simplifiedPath, line: lineNumber };
-                        this.cacheResult(stackHash, result);
+                        this.cacheResult(cacheKey, result);
                         return result;
                     }
                 }
@@ -150,7 +163,6 @@
         }
     }
 
-    /* eslint-disable @typescript-eslint/no-explicit-any */
     /**
      * 将时间戳字符串按格式简化输出
      */
@@ -177,6 +189,30 @@
     class LogFormatter {
         constructor(settings) {
             this.settings = settings;
+        }
+        /** 获取控制台是否启用颜色 */
+        get consoleColors() {
+            return this.settings.consoleColors;
+        }
+        /** 设置控制台是否启用颜色 */
+        setConsoleColors(enabled) {
+            this.settings.consoleColors = enabled;
+        }
+        /** 获取控制台是否启用时间戳 */
+        get consoleTimestamp() {
+            return this.settings.consoleTimestamp;
+        }
+        /** 设置控制台是否启用时间戳 */
+        setConsoleTimestamp(enabled) {
+            this.settings.consoleTimestamp = enabled;
+        }
+        /** 获取格式化配置的只读快照 */
+        getFormatSettings() {
+            return this.settings.format;
+        }
+        /** 设置错误回调 */
+        setOnError(handler) {
+            this.settings.onError = handler;
         }
         /** 更新格式化选项（支持部分更新） */
         updateFormat(options) {
@@ -279,7 +315,7 @@
             return parts.join(' ');
         }
         /** 安全 JSON 序列化，处理循环引用及 Error 对象的不可枚举属性 */
-        safeStringify(obj, indent) {
+        safeStringify(obj) {
             if (obj === null || typeof obj !== 'object')
                 return String(obj);
             // Error 的 message/name/stack 均为不可枚举属性，JSON.stringify 会返回 {}
@@ -287,7 +323,9 @@
                 return `[${obj.name}: ${obj.message}]`;
             try {
                 const seen = new WeakSet();
-                return JSON.stringify(obj, (_key, value) => {
+                return JSON.stringify(obj, 
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                (_key, value) => {
                     if (value instanceof Error)
                         return `[${value.name}: ${value.message}]`;
                     if (typeof value === 'object' && value !== null) {
@@ -296,7 +334,7 @@
                         seen.add(value);
                     }
                     return value;
-                }, indent);
+                });
             }
             catch (_a) {
                 try {
@@ -315,9 +353,8 @@
      * 扁平结构，无继承。支持多级别日志、浏览器彩色控制台输出、事件钩子与子 Logger。
      */
     class Logger {
-        constructor(options = {}) {
-            var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _m, _o, _p;
-            this.callerInfoHelper = new CallerInfoHelper();
+        constructor(options = {}, deps) {
+            var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _m, _o, _p, _q, _r;
             this.errorHandling = {};
             this.eventHandlers = new Map();
             this.levelPriority = {
@@ -330,17 +367,19 @@
             this.level = (_a = options.level) !== null && _a !== void 0 ? _a : 'info';
             this.name = options.name;
             this.consoleEnabled = (_c = (_b = options.console) === null || _b === void 0 ? void 0 : _b.enabled) !== null && _c !== void 0 ? _c : true;
-            this.formatter = new LogFormatter({
-                consoleColors: (_e = (_d = options.console) === null || _d === void 0 ? void 0 : _d.colors) !== null && _e !== void 0 ? _e : true,
-                consoleTimestamp: (_g = (_f = options.console) === null || _f === void 0 ? void 0 : _f.timestamp) !== null && _g !== void 0 ? _g : true,
-                onError: (e, ctx) => this.callOnError(e, ctx),
-                format: {
-                    timestampFormat: (_j = (_h = options.format) === null || _h === void 0 ? void 0 : _h.timestampFormat) !== null && _j !== void 0 ? _j : 'time',
-                    formatter: (_k = options.format) === null || _k === void 0 ? void 0 : _k.formatter,
-                    includeStack: (_m = (_l = options.format) === null || _l === void 0 ? void 0 : _l.includeStack) !== null && _m !== void 0 ? _m : true,
-                    includeName: (_p = (_o = options.format) === null || _o === void 0 ? void 0 : _o.includeName) !== null && _p !== void 0 ? _p : true,
-                },
-            });
+            this.callerInfoHelper = (_d = deps === null || deps === void 0 ? void 0 : deps.callerInfoHelper) !== null && _d !== void 0 ? _d : new CallerInfoHelper();
+            this.formatter =
+                (_e = deps === null || deps === void 0 ? void 0 : deps.formatter) !== null && _e !== void 0 ? _e : new LogFormatter({
+                    consoleColors: (_g = (_f = options.console) === null || _f === void 0 ? void 0 : _f.colors) !== null && _g !== void 0 ? _g : true,
+                    consoleTimestamp: (_j = (_h = options.console) === null || _h === void 0 ? void 0 : _h.timestamp) !== null && _j !== void 0 ? _j : true,
+                    onError: (e, ctx) => this.callOnError(e, ctx),
+                    format: {
+                        timestampFormat: (_l = (_k = options.format) === null || _k === void 0 ? void 0 : _k.timestampFormat) !== null && _l !== void 0 ? _l : 'time',
+                        formatter: (_m = options.format) === null || _m === void 0 ? void 0 : _m.formatter,
+                        includeStack: (_p = (_o = options.format) === null || _o === void 0 ? void 0 : _o.includeStack) !== null && _p !== void 0 ? _p : true,
+                        includeName: (_r = (_q = options.format) === null || _q === void 0 ? void 0 : _q.includeName) !== null && _r !== void 0 ? _r : true,
+                    },
+                });
             if (options.errorHandling)
                 this.configureErrorHandling(options.errorHandling);
         }
@@ -378,15 +417,15 @@
                 this.errorHandling.onError = options.onError;
         }
         updateConfig(options) {
-            var _a, _b, _c;
+            var _a;
             if (options.level !== undefined)
                 this.setLevel(options.level);
             if (options.console !== undefined) {
                 this.consoleEnabled = (_a = options.console.enabled) !== null && _a !== void 0 ? _a : this.consoleEnabled;
-                this.formatter.settings.consoleColors =
-                    (_b = options.console.colors) !== null && _b !== void 0 ? _b : this.formatter.settings.consoleColors;
-                this.formatter.settings.consoleTimestamp =
-                    (_c = options.console.timestamp) !== null && _c !== void 0 ? _c : this.formatter.settings.consoleTimestamp;
+                if (options.console.colors !== undefined)
+                    this.formatter.setConsoleColors(options.console.colors);
+                if (options.console.timestamp !== undefined)
+                    this.formatter.setConsoleTimestamp(options.console.timestamp);
             }
             if (options.format)
                 this.configureFormat(options.format);
@@ -409,14 +448,19 @@
         }
         // ─── 子 Logger ───────────────────────────────────────────
         child(name, options) {
-            var _a, _b, _c;
-            const { consoleColors, consoleTimestamp, format } = this.formatter.settings;
+            var _a, _b, _c, _d, _e, _f, _g, _h;
+            const format = this.formatter.getFormatSettings();
             return new Logger({
                 level: (_a = options === null || options === void 0 ? void 0 : options.level) !== null && _a !== void 0 ? _a : this.level,
                 name: this.name ? `${this.name}:${name}` : name,
-                console: { enabled: this.consoleEnabled, colors: consoleColors, timestamp: consoleTimestamp },
-                format: (_b = options === null || options === void 0 ? void 0 : options.format) !== null && _b !== void 0 ? _b : { ...format },
-                errorHandling: (_c = options === null || options === void 0 ? void 0 : options.errorHandling) !== null && _c !== void 0 ? _c : { ...this.errorHandling },
+                console: {
+                    enabled: (_c = (_b = options === null || options === void 0 ? void 0 : options.console) === null || _b === void 0 ? void 0 : _b.enabled) !== null && _c !== void 0 ? _c : this.consoleEnabled,
+                    colors: (_e = (_d = options === null || options === void 0 ? void 0 : options.console) === null || _d === void 0 ? void 0 : _d.colors) !== null && _e !== void 0 ? _e : this.formatter.consoleColors,
+                    timestamp: (_g = (_f = options === null || options === void 0 ? void 0 : options.console) === null || _f === void 0 ? void 0 : _f.timestamp) !== null && _g !== void 0 ? _g : this.formatter.consoleTimestamp,
+                },
+                // 合并父级格式，避免子 Logger 的 `{ format: { includeStack: false } }` 丢失父级自定义 formatter
+                format: (options === null || options === void 0 ? void 0 : options.format) ? { ...format, ...options.format } : { ...format },
+                errorHandling: (_h = options === null || options === void 0 ? void 0 : options.errorHandling) !== null && _h !== void 0 ? _h : { ...this.errorHandling },
             });
         }
         // ─── 内部实现 ────────────────────────────────────────────
@@ -472,6 +516,7 @@
             if (!this.consoleEnabled)
                 return;
             const parts = this.formatter.formatConsoleMessage(entry);
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const fn = entry.level === 'error' ? console.error : entry.level === 'warn' ? console.warn : console.log;
             fn(...parts);
         }
@@ -490,16 +535,13 @@
             }
             else if (args[0] instanceof Error) {
                 message = args[0].message || String(args[0]);
-                data =
-                    args.length > 1
-                        ? { error: args[0], additionalData: args.length === 2 ? args[1] : args.slice(1) }
-                        : args[0];
+                data = args.length > 1 ? { error: args[0], additionalData: args.slice(1) } : args[0];
             }
             else {
                 message = '';
                 data = args.length === 1 ? args[0] : args;
             }
-            const includeStack = this.formatter.settings.format.includeStack;
+            const includeStack = this.formatter.getFormatSettings().includeStack;
             const callerInfo = includeStack ? this.callerInfoHelper.getCallerInfo() : undefined;
             const entry = this.createLogEntry(level, message, data, callerInfo);
             this.writeToConsole(entry);
@@ -517,10 +559,16 @@
      */
     /**
      * 默认 Logger 实例（name: 'app'，level: 'info'）
+     * 附带默认错误处理：开发环境下通过 console.warn 输出 logger 内部错误
      */
     const logger = new Logger({
         name: 'app',
         console: { enabled: true, colors: true, timestamp: true },
+        errorHandling: {
+            onError: (error, context) => {
+                console.warn(`[lite-log] ${context}:`, error.message);
+            },
+        },
     });
 
     exports.Logger = Logger;

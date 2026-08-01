@@ -66,8 +66,9 @@ const httpLog = log.child('http');
 httpLog.debug('GET /api/user 200');
 // 输出前缀：payment:http
 
-// 为子 Logger 单独覆盖 level 或 format
+// 为子 Logger 单独覆盖 level、format 或 console 配置
 const verboseLog = log.child('debug', { level: 'debug' });
+const silentChild = log.child('silent', { console: { enabled: false } });
 ```
 
 ## 自定义 Formatter
@@ -128,9 +129,9 @@ interface LogEntry {
   name?: string; // Logger 名称
   file?: string; // 调用者文件路径（浏览器中为 URL pathname）
   line?: number; // 调用者行号
-  data?: any; // 附加数据：当第一参数为字符串时为第二参数；
+  data?: unknown; // 附加数据：当第一参数为字符串时为第二参数；
   // 仅传入 Error 时为该 Error 对象本身；
-  // Error 后跟额外参数时为 { error, additionalData }
+  // Error 后跟额外参数时为 { error, additionalData: unknown[] }
 }
 ```
 
@@ -152,20 +153,40 @@ interface LogEntry {
 
 ## Logger API
 
-| 方法                     | 签名                                        | 说明                  |
-| ------------------------ | ------------------------------------------- | --------------------- |
-| `debug`                  | `(...args: any[]) => void`                  | 输出 debug 级别日志   |
-| `info`                   | `(...args: any[]) => void`                  | 输出 info 级别日志    |
-| `warn`                   | `(...args: any[]) => void`                  | 输出 warn 级别日志    |
-| `error`                  | `(...args: any[]) => void`                  | 输出 error 级别日志   |
-| `setLevel`               | `(level: LogLevel) => void`                 | 修改当前日志等级      |
-| `getLevel`               | `() => LogLevel`                            | 获取当前日志等级      |
-| `child`                  | `(name: string, options?) => Logger`        | 创建命名空间子 logger |
-| `on`                     | `(type, handler) => void`                   | 注册事件监听          |
-| `off`                    | `(type, handler) => void`                   | 移除事件监听          |
-| `updateConfig`           | `(options: LoggerOptions) => void`          | 部分更新任意配置项    |
-| `configureFormat`        | `(options: Partial<FormatOptions>) => void` | 仅更新格式化选项      |
-| `configureErrorHandling` | `(options: ErrorHandlingOptions) => void`   | 仅更新错误处理配置    |
+| 方法                     | 签名                                                                        | 说明                  |
+| ------------------------ | --------------------------------------------------------------------------- | --------------------- |
+| `debug`                  | `(...args: unknown[]) => void`                                              | 输出 debug 级别日志   |
+| `info`                   | `(...args: unknown[]) => void`                                              | 输出 info 级别日志    |
+| `warn`                   | `(...args: unknown[]) => void`                                              | 输出 warn 级别日志    |
+| `error`                  | `(...args: unknown[]) => void`                                              | 输出 error 级别日志   |
+| `setLevel`               | `(level: LogLevel) => void`                                                 | 修改当前日志等级      |
+| `getLevel`               | `() => LogLevel`                                                            | 获取当前日志等级      |
+| `child`                  | `(name, options?: { level?, format?, errorHandling?, console? }) => Logger` | 创建命名空间子 logger |
+| `on`                     | `(type, handler) => void`                                                   | 注册事件监听          |
+| `off`                    | `(type, handler) => void`                                                   | 移除事件监听          |
+| `updateConfig`           | `(options: LoggerOptions) => void`                                          | 部分更新任意配置项    |
+| `configureFormat`        | `(options: Partial<FormatOptions>) => void`                                 | 仅更新格式化选项      |
+| `configureErrorHandling` | `(options: ErrorHandlingOptions) => void`                                   | 仅更新错误处理配置    |
+
+### 依赖注入
+
+Logger 构造函数接受可选的第二个参数用于依赖注入：
+
+```ts
+import { Logger, LoggerDependencies } from '@chaeco/lite-log';
+import { CallerInfoHelper } from '@chaeco/lite-log';
+
+const deps: LoggerDependencies = {
+  callerInfoHelper: new CallerInfoHelper(100), // 自定义缓存大小
+};
+
+const log = new Logger({ name: 'app' }, deps);
+```
+
+| 依赖               | 类型               | 默认值                   | 说明                   |
+| ------------------ | ------------------ | ------------------------ | ---------------------- |
+| `callerInfoHelper` | `CallerInfoHelper` | `new CallerInfoHelper()` | 调用栈解析器（含缓存） |
+| `formatter`        | `LogFormatter`     | `new LogFormatter(…)`    | 日志条目格式化器       |
 
 ## 构建
 

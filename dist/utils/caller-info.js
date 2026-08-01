@@ -4,10 +4,29 @@
  * 负责从 Error 堆栈中提取调用日志方法的文件路径和行号，并带 LRU 缓存。
  * 兼容浏览器与 Node.js 运行时。
  */
+/** Logger 内部方法集合（用于栈帧过滤，无需类名前缀以兼容压缩构建） */
+const INTERNAL_METHODS = new Set([
+    'getCallerInfo',
+    'createLogEntry',
+    'log',
+    'info',
+    'warn',
+    'error',
+    'debug',
+]);
 class CallerInfoHelper {
     constructor(maxCacheSize = 500) {
         this.cache = new Map();
         this.maxCacheSize = maxCacheSize;
+    }
+    /**
+     * 判断栈帧行是否属于 Logger 内部调用
+     * 使用正则提取方法名（不依赖类名前缀），兼容压缩后的生产构建
+     */
+    isInternalFrame(line) {
+        // V8 格式: "at ClassName.methodName (file:line:col)" 或 "at methodName (file:line:col)"
+        const match = line.match(/at\s+(?:\w+\.)?(\w+)\s*\(/);
+        return match ? INTERNAL_METHODS.has(match[1]) : false;
     }
     /**
      * 获取当前调用者的文件路径和行号
@@ -18,30 +37,24 @@ class CallerInfoHelper {
         const stack = error.stack;
         if (!stack)
             return {};
-        const stackHash = this.simpleHash(stack);
-        const cached = this.cache.get(stackHash);
+        const stackLines = stack.split('\n');
+        // 缓存键：哈希 + 前 3 行栈帧原文，消除哈希碰撞窗口
+        const cacheKey = this.simpleHash(stack) + '|' + stackLines.slice(0, 3).join('|');
+        const cached = this.cache.get(cacheKey);
         if (cached) {
             // refresh order for LRU
-            this.cache.delete(stackHash);
-            this.cache.set(stackHash, cached);
+            this.cache.delete(cacheKey);
+            this.cache.set(cacheKey, cached);
             return cached;
         }
-        const stackLines = stack.split('\n');
         for (let i = 0; i < stackLines.length; i++) {
             const line = (_a = stackLines[i]) === null || _a === void 0 ? void 0 : _a.trim();
             if (!line)
                 continue;
             if (line.startsWith('Error'))
                 continue;
-            // 跳过所有 logger 内部帧
-            if (line.includes('Logger.log') ||
-                line.includes('Logger.info') ||
-                line.includes('Logger.warn') ||
-                line.includes('Logger.error') ||
-                line.includes('Logger.debug') ||
-                line.includes('Logger.createLogEntry') ||
-                line.includes('getCallerInfo') ||
-                line.includes('CallerInfoHelper')) {
+            // 跳过所有 logger 内部帧（方法名匹配，不依赖类名前缀）
+            if (this.isInternalFrame(line)) {
                 continue;
             }
             // 匹配文件路径和行号（支持 V8 和 SpiderMonkey 格式）
@@ -60,7 +73,7 @@ class CallerInfoHelper {
                         // 非 URL（如 Node.js 绝对路径），保持原样
                     }
                     const result = { file: simplifiedPath, line: lineNumber };
-                    this.cacheResult(stackHash, result);
+                    this.cacheResult(cacheKey, result);
                     return result;
                 }
             }

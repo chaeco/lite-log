@@ -5,7 +5,45 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.0.6] - 2026-06-09
+## [0.0.7] - 2026-08-02
+
+### Fixed
+
+1. **CallerInfoHelper 栈帧过滤在生产构建中失效** (#1)
+   - 改用正则提取方法名（不依赖类名前缀），兼容压缩后 `Logger.log` → `N.log` 的场景
+   - 新增 `isInternalFrame()` 方法，通过 `INTERNAL_METHODS` 集合匹配
+
+2. **Error 参数 additionalData 形状不一致** (#2)
+   - `logger.error(err, data)` 的 `additionalData` 现在始终为数组 `[data]`
+   - 统一 `logger.error(err, 'a', 'b')` → `{ error, additionalData: ['a', 'b'] }`
+
+3. **child() 中 format 合并丢失父级自定义 formatter** (#3)
+   - `child('sub', { format: { includeStack: false } })` 现在保留父级的 `formatter` 函数
+   - 改为 `{ ...parentFormat, ...childOptions }` 合并而非替换
+
+4. **FormatterSettings.settings 公开可变** (#4)
+   - `settings` 字段改为 `private`，通过 `setConsoleColors`/`setConsoleTimestamp` 方法访问
+   - `Logger.updateConfig()` 不再直接操作 `formatter.settings`
+
+5. **LRU 缓存键哈希碰撞理论风险** (#5)
+   - 缓存键改为 `hash + 前 3 行栈帧原文` 的组合键，消除碰撞窗口
+
+### Improved
+
+- **类型安全**：移除所有 `eslint-disable @typescript-eslint/no-explicit-any`，`any` 替换为 `unknown`
+  - `LogEntry.data` 类型从 `any` 改为 `unknown`
+  - 所有 Logger 方法参数从 `...args: any[]` 改为 `...args: unknown[]`
+  - 仅在 `JSON.stringify` replacer 和 `console.*` 调用处保留最小化 `any`
+- **child() 支持 console 配置覆盖**：`child('sub', { console: { enabled: false } })`
+- **移除 dead code**：`safeStringify` 未使用的 `indent` 参数已删除
+- **依赖注入支持**：Logger 构造函数新增 `deps?: LoggerDependencies` 参数，可注入自定义 `CallerInfoHelper` 或 `LogFormatter`
+- **默认错误处理**：默认 `logger` 实例现附带 `console.warn` 错误回调，开发阶段可见 logger 内部错误
+- **测试补充**：新增 4 条 Error 参数完整链路集成测试，验证 message 提取、additionalData 数组形状、彩色模式 Error 对象传递
+
+### Test Coverage
+
+- Total tests: 140 → 144 (+4)
+- All gates pass: typecheck 0 errors, lint 0 errors, coverage 92.55% statements / 89.79% branches
 
 ### Added
 

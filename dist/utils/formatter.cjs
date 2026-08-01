@@ -2,7 +2,6 @@
 
 var colorUtils = require('./color-utils.cjs');
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * 将时间戳字符串按格式简化输出
  */
@@ -29,6 +28,30 @@ function formatTimestamp(ts, fmt) {
 class LogFormatter {
     constructor(settings) {
         this.settings = settings;
+    }
+    /** 获取控制台是否启用颜色 */
+    get consoleColors() {
+        return this.settings.consoleColors;
+    }
+    /** 设置控制台是否启用颜色 */
+    setConsoleColors(enabled) {
+        this.settings.consoleColors = enabled;
+    }
+    /** 获取控制台是否启用时间戳 */
+    get consoleTimestamp() {
+        return this.settings.consoleTimestamp;
+    }
+    /** 设置控制台是否启用时间戳 */
+    setConsoleTimestamp(enabled) {
+        this.settings.consoleTimestamp = enabled;
+    }
+    /** 获取格式化配置的只读快照 */
+    getFormatSettings() {
+        return this.settings.format;
+    }
+    /** 设置错误回调 */
+    setOnError(handler) {
+        this.settings.onError = handler;
     }
     /** 更新格式化选项（支持部分更新） */
     updateFormat(options) {
@@ -131,7 +154,7 @@ class LogFormatter {
         return parts.join(' ');
     }
     /** 安全 JSON 序列化，处理循环引用及 Error 对象的不可枚举属性 */
-    safeStringify(obj, indent) {
+    safeStringify(obj) {
         if (obj === null || typeof obj !== 'object')
             return String(obj);
         // Error 的 message/name/stack 均为不可枚举属性，JSON.stringify 会返回 {}
@@ -139,7 +162,9 @@ class LogFormatter {
             return `[${obj.name}: ${obj.message}]`;
         try {
             const seen = new WeakSet();
-            return JSON.stringify(obj, (_key, value) => {
+            return JSON.stringify(obj, 
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            (_key, value) => {
                 if (value instanceof Error)
                     return `[${value.name}: ${value.message}]`;
                 if (typeof value === 'object' && value !== null) {
@@ -148,7 +173,7 @@ class LogFormatter {
                     seen.add(value);
                 }
                 return value;
-            }, indent);
+            });
         }
         catch (_a) {
             try {

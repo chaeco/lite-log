@@ -15,10 +15,16 @@ var logger$1 = require('./core/logger.cjs');
  */
 /**
  * 默认 Logger 实例（name: 'app'，level: 'info'）
+ * 附带默认错误处理：开发环境下通过 console.warn 输出 logger 内部错误
  */
 const logger = new logger$1.Logger({
     name: 'app',
     console: { enabled: true, colors: true, timestamp: true },
+    errorHandling: {
+        onError: (error, context) => {
+            console.warn(`[lite-log] ${context}:`, error.message);
+        },
+    },
 });
 
 exports.Logger = logger$1.Logger;

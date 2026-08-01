@@ -66,8 +66,9 @@ const httpLog = log.child('http');
 httpLog.debug('GET /api/user 200');
 // Output prefix: payment:http
 
-// Override level or format for the child only
+// Override level, format, or console for the child only
 const verboseLog = log.child('debug', { level: 'debug' });
+const silentChild = log.child('silent', { console: { enabled: false } });
 ```
 
 ## Custom Formatter
@@ -128,9 +129,9 @@ interface LogEntry {
   name?: string; // Logger name
   file?: string; // Caller file path (URL pathname in browser)
   line?: number; // Caller line number
-  data?: any; // Extra data: second argument when first is a string;
+  data?: unknown; // Extra data: second argument when first is a string;
   // the Error object itself when only an Error is passed;
-  // { error, additionalData } when an Error is followed by extra args
+  // { error, additionalData: unknown[] } when an Error is followed by extra args
 }
 ```
 
@@ -152,20 +153,40 @@ interface LogEntry {
 
 ## Logger API
 
-| Method                   | Signature                                   | Description                         |
-| ------------------------ | ------------------------------------------- | ----------------------------------- |
-| `debug`                  | `(...args: any[]) => void`                  | Log at debug level                  |
-| `info`                   | `(...args: any[]) => void`                  | Log at info level                   |
-| `warn`                   | `(...args: any[]) => void`                  | Log at warn level                   |
-| `error`                  | `(...args: any[]) => void`                  | Log at error level                  |
-| `setLevel`               | `(level: LogLevel) => void`                 | Change the active log level         |
-| `getLevel`               | `() => LogLevel`                            | Return the current log level        |
-| `child`                  | `(name: string, options?) => Logger`        | Create a namespaced child logger    |
-| `on`                     | `(type, handler) => void`                   | Register an event listener          |
-| `off`                    | `(type, handler) => void`                   | Remove an event listener            |
-| `updateConfig`           | `(options: LoggerOptions) => void`          | Partial update of any config option |
-| `configureFormat`        | `(options: Partial<FormatOptions>) => void` | Update format options only          |
-| `configureErrorHandling` | `(options: ErrorHandlingOptions) => void`   | Update error handling only          |
+| Method                   | Signature                                                                           | Description                         |
+| ------------------------ | ----------------------------------------------------------------------------------- | ----------------------------------- |
+| `debug`                  | `(...args: unknown[]) => void`                                                      | Log at debug level                  |
+| `info`                   | `(...args: unknown[]) => void`                                                      | Log at info level                   |
+| `warn`                   | `(...args: unknown[]) => void`                                                      | Log at warn level                   |
+| `error`                  | `(...args: unknown[]) => void`                                                      | Log at error level                  |
+| `setLevel`               | `(level: LogLevel) => void`                                                         | Change the active log level         |
+| `getLevel`               | `() => LogLevel`                                                                    | Return the current log level        |
+| `child`                  | `(name: string, options?: { level?, format?, errorHandling?, console? }) => Logger` | Create a namespaced child logger    |
+| `on`                     | `(type, handler) => void`                                                           | Register an event listener          |
+| `off`                    | `(type, handler) => void`                                                           | Remove an event listener            |
+| `updateConfig`           | `(options: LoggerOptions) => void`                                                  | Partial update of any config option |
+| `configureFormat`        | `(options: Partial<FormatOptions>) => void`                                         | Update format options only          |
+| `configureErrorHandling` | `(options: ErrorHandlingOptions) => void`                                           | Update error handling only          |
+
+### Dependency Injection
+
+The Logger constructor accepts an optional second parameter for dependency injection:
+
+```ts
+import { Logger, LoggerDependencies } from '@chaeco/lite-log';
+import { CallerInfoHelper } from '@chaeco/lite-log';
+
+const deps: LoggerDependencies = {
+  callerInfoHelper: new CallerInfoHelper(100), // custom cache size
+};
+
+const log = new Logger({ name: 'app' }, deps);
+```
+
+| Dependency         | Type               | Default                  | Description                  |
+| ------------------ | ------------------ | ------------------------ | ---------------------------- |
+| `callerInfoHelper` | `CallerInfoHelper` | `new CallerInfoHelper()` | Call stack parser with cache |
+| `formatter`        | `LogFormatter`     | `new LogFormatter(…)`    | Log entry formatter          |
 
 ## Build
 
