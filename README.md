@@ -24,10 +24,8 @@ Derived from [@chaeco/logger](https://github.com/chaeco/logger) with the filesys
 
 ## Installation
 
-> **Note**: This package is not yet published to npm. Install directly from GitHub.
-
 ```bash
-npm install github:chaeco/lite-log
+npm install @chaeco/lite-log
 ```
 
 ## Quick Start

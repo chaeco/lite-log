@@ -24,10 +24,8 @@
 
 ## 安装
 
-> **注意**：当前尚未发布到 npm，请直接通过 GitHub 安装。
-
 ```bash
-npm install github:chaeco/lite-log
+npm install @chaeco/lite-log
 ```
 
 ## 快速上手
