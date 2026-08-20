@@ -16,18 +16,17 @@
   const terminalSteps = stepsJson ? JSON.parse(stepsJson.textContent) : [];
 
   const codeEl = document.getElementById('terminalCode');
-  const sqlEl  = document.getElementById('termSql');
+  const sqlEl = document.getElementById('termSql');
   const paramsEl = document.getElementById('termParams');
   const resultEl = document.getElementById('termResult');
-  const caretEl  = document.getElementById('terminalCaret');
+  const caretEl = document.getElementById('terminalCaret');
 
   let stepIdx = 0;
   let rafId = 0;
 
   function highlightInline(code) {
     // 轻量内联高亮：字符串 / 数字 / 注释
-    const escaped = code
-      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const escaped = code.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     return escaped
       .replace(/(\/\/.*$)/gm, '<span class="tok-comment">$1</span>')
       .replace(/'((?:[^'\\]|\\.)*)'/g, '<span class="tok-str">\'$1\'</span>')
@@ -91,7 +90,9 @@
   // 初始隐藏输出行，准备动画
   function prepOutput() {
     const rows = sqlEl.parentElement.querySelectorAll('.terminal__row');
-    rows.forEach((el) => { el.style.opacity = '0'; });
+    rows.forEach((el) => {
+      el.style.opacity = '0';
+    });
   }
 
   function loop() {
@@ -147,7 +148,7 @@
           }
         });
       },
-      { threshold: 0.15, rootMargin: '0px 0px -8% 0px' },
+      { threshold: 0.15, rootMargin: '0px 0px -8% 0px' }
     );
     revealEls.forEach((el) => io.observe(el));
   } else {
@@ -176,7 +177,9 @@
 
   if (counters.length) {
     if (REDUCED) {
-      counters.forEach((el) => { el.textContent = el.dataset.count; });
+      counters.forEach((el) => {
+        el.textContent = el.dataset.count;
+      });
     } else if ('IntersectionObserver' in window) {
       const cio = new IntersectionObserver(
         (entries) => {
@@ -187,11 +190,13 @@
             }
           });
         },
-        { threshold: 0.5 },
+        { threshold: 0.5 }
       );
       counters.forEach((el) => cio.observe(el));
     } else {
-      counters.forEach((el) => { el.textContent = el.dataset.count; });
+      counters.forEach((el) => {
+        el.textContent = el.dataset.count;
+      });
     }
   }
 
@@ -254,6 +259,7 @@
 
   // panel-in keyframes 注入（避免污染全局样式表）
   const style = document.createElement('style');
-  style.textContent = '@keyframes panel-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }';
+  style.textContent =
+    '@keyframes panel-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }';
   document.head.appendChild(style);
 })();

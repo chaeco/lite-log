@@ -1,182 +1,225 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Lite Log — 轻量前端日志库</title>
-  <meta name="description" content="Lite Log：零运行时依赖的轻量前端日志库。浏览器原生 %c 彩色输出、调用位置追踪、子 logger 与事件钩子，由 @chaeco/logger 精简而来。" />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0f14'/%3E%3Ctext x='16' y='23' font-family='monospace' font-size='18' font-weight='700' fill='%2306b6d4' text-anchor='middle'%3E%3E_%3C/text%3E%3C/svg%3E" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css" />
-</head>
-<body>
-  <a class="skip-link" href="#main">跳到主要内容</a>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Lite Log — 轻量前端日志库</title>
+    <meta
+      name="description"
+      content="Lite Log：零运行时依赖的轻量前端日志库。浏览器原生 %c 彩色输出、调用位置追踪、子 logger 与事件钩子，由 @chaeco/logger 精简而来。"
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0f14'/%3E%3Ctext x='16' y='23' font-family='monospace' font-size='18' font-weight='700' fill='%2306b6d4' text-anchor='middle'%3E%3E_%3C/text%3E%3C/svg%3E"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;1,400&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">跳到主要内容</a>
 
-  <div class="backdrop" aria-hidden="true">
-    <div class="backdrop__grid"></div>
-    <div class="backdrop__glow"></div>
-  </div>
-
-  <header class="nav">
-    <div class="nav__inner">
-      <a class="brand" href="#top">
-        <span class="brand__mark" aria-hidden="true">&gt;_</span>
-        <span class="brand__name">lite-log</span>
-      </a>
-      <nav class="nav__links" aria-label="页面导航">
-        <a href="#why">为什么</a>
-        <a href="#features">特性</a>
-        <a href="#demo">用法</a>
-        <a href="#api">API</a>
-        <a href="#install">安装</a>
-      </nav>
-      <a class="btn btn--solid nav__cta" href="#install">开始使用</a>
+    <div class="backdrop" aria-hidden="true">
+      <div class="backdrop__grid"></div>
+      <div class="backdrop__glow"></div>
     </div>
-  </header>
 
-  <main id="main">
+    <header class="nav">
+      <div class="nav__inner">
+        <a class="brand" href="#top">
+          <span class="brand__mark" aria-hidden="true">&gt;_</span>
+          <span class="brand__name">lite-log</span>
+        </a>
+        <nav class="nav__links" aria-label="页面导航">
+          <a href="#why">为什么</a>
+          <a href="#features">特性</a>
+          <a href="#demo">用法</a>
+          <a href="#api">API</a>
+          <a href="#install">安装</a>
+        </nav>
+        <a class="btn btn--solid nav__cta" href="#install">开始使用</a>
+      </div>
+    </header>
 
-    <!-- ── Hero ───────────────────────────────────────────── -->
-    <section class="hero" id="top">
-      <div class="hero__inner">
-        <div class="hero__copy">
-          <p class="eyebrow reveal">浏览器优先 · 零运行时依赖</p>
-          <h1 class="hero__title">
-            <span class="line"><span class="word">轻，</span></span>
-            <span class="line"><span class="word accent">但完整</span></span>
-          </h1>
-          <p class="hero__lead reveal">由 <code>@chaeco/logger</code> 去掉文件系统层精简而来——浏览器原生 <code>%c</code> 彩色输出、调用位置追踪、子 logger、事件钩子，全 TypeScript。</p>
-          <div class="hero__actions reveal">
-            <a class="btn btn--solid" href="#install">npm install @chaeco/lite-log</a>
-            <a class="btn btn--ghost" href="#demo">看用法 ↓</a>
-          </div>
-        </div>
-
-        <div class="terminal reveal" aria-label="Lite Log 演示终端">
-          <div class="terminal__bar">
-            <span class="terminal__dot" aria-hidden="true"></span>
-            <span class="terminal__dot" aria-hidden="true"></span>
-            <span class="terminal__dot" aria-hidden="true"></span>
-            <span class="terminal__title">console — 浏览器输出</span>
-          </div>
-          <div class="terminal__body">
-            <pre class="terminal__code" id="terminalCode"><code></code></pre>
-            <div class="terminal__output" id="terminalOutput">
-              <div class="terminal__row"><span class="tok-comment">-- console 输出</span></div>
-              <div class="terminal__row tok-sql" id="termSql"></div>
-              <div class="terminal__row"><span class="tok-comment">-- 颜色（%c CSS）</span></div>
-              <div class="terminal__row tok-param" id="termParams"></div>
-              <div class="terminal__row"><span class="tok-comment">-- 结果</span></div>
-              <div class="terminal__row terminal__result" id="termResult"></div>
+    <main id="main">
+      <!-- ── Hero ───────────────────────────────────────────── -->
+      <section class="hero" id="top">
+        <div class="hero__inner">
+          <div class="hero__copy">
+            <p class="eyebrow reveal">浏览器优先 · 零运行时依赖</p>
+            <h1 class="hero__title">
+              <span class="line"><span class="word">轻，</span></span>
+              <span class="line"><span class="word accent">但完整</span></span>
+            </h1>
+            <p class="hero__lead reveal">
+              由 <code>@chaeco/logger</code> 去掉文件系统层精简而来——浏览器原生
+              <code>%c</code> 彩色输出、调用位置追踪、子 logger、事件钩子，全 TypeScript。
+            </p>
+            <div class="hero__actions reveal">
+              <a class="btn btn--solid" href="#install">npm install @chaeco/lite-log</a>
+              <a class="btn btn--ghost" href="#demo">看用法 ↓</a>
             </div>
-            <div class="terminal__caret" id="terminalCaret" aria-hidden="true">█</div>
+          </div>
+
+          <div class="terminal reveal" aria-label="Lite Log 演示终端">
+            <div class="terminal__bar">
+              <span class="terminal__dot" aria-hidden="true"></span>
+              <span class="terminal__dot" aria-hidden="true"></span>
+              <span class="terminal__dot" aria-hidden="true"></span>
+              <span class="terminal__title">console — 浏览器输出</span>
+            </div>
+            <div class="terminal__body">
+              <pre class="terminal__code" id="terminalCode"><code></code></pre>
+              <div class="terminal__output" id="terminalOutput">
+                <div class="terminal__row"><span class="tok-comment">-- console 输出</span></div>
+                <div class="terminal__row tok-sql" id="termSql"></div>
+                <div class="terminal__row"><span class="tok-comment">-- 颜色（%c CSS）</span></div>
+                <div class="terminal__row tok-param" id="termParams"></div>
+                <div class="terminal__row"><span class="tok-comment">-- 结果</span></div>
+                <div class="terminal__row terminal__result" id="termResult"></div>
+              </div>
+              <div class="terminal__caret" id="terminalCaret" aria-hidden="true">█</div>
+            </div>
           </div>
         </div>
-      </div>
-      <div class="hero__scroll-hint" aria-hidden="true">
-        <span>向下滚动</span>
-        <span class="hero__scroll-line"></span>
-      </div>
-    </section>
+        <div class="hero__scroll-hint" aria-hidden="true">
+          <span>向下滚动</span>
+          <span class="hero__scroll-line"></span>
+        </div>
+      </section>
 
-    <script type="application/json" id="terminalSteps">
-    [
-      {
-        "code": "import logger from '@chaeco/lite-log';\nlogger.info('App started');\nlogger.warn('Slow response detected');",
-        "sql":    "[12:00:00.123] app INFO  App started",
-        "params": "%c color: #22d3ee（info 级别）",
-        "result": "console.info · 时间戳前缀"
-      },
-      {
-        "code": "const httpLog = log.child('http');\nhttpLog.debug('GET /api/user 200');",
-        "sql":    "[12:00:01.000] payment:http DEBUG  GET /api/user 200",
-        "params": "继承父配置 · 命名空间前缀",
-        "result": "child logger"
-      },
-      {
-        "code": "logger.error('Request failed', new Error('timeout'));",
-        "sql":    "[12:00:02.300] app ERROR  Request failed",
-        "params": "Error 对象自动提取 message",
-        "result": "data: { error: Error }"
-      }
-    ]
-    </script>
+      <script type="application/json" id="terminalSteps">
+        [
+          {
+            "code": "import logger from '@chaeco/lite-log';\nlogger.info('App started');\nlogger.warn('Slow response detected');",
+            "sql": "[12:00:00.123] app INFO  App started",
+            "params": "%c color: #22d3ee（info 级别）",
+            "result": "console.info · 时间戳前缀"
+          },
+          {
+            "code": "const httpLog = log.child('http');\nhttpLog.debug('GET /api/user 200');",
+            "sql": "[12:00:01.000] payment:http DEBUG  GET /api/user 200",
+            "params": "继承父配置 · 命名空间前缀",
+            "result": "child logger"
+          },
+          {
+            "code": "logger.error('Request failed', new Error('timeout'));",
+            "sql": "[12:00:02.300] app ERROR  Request failed",
+            "params": "Error 对象自动提取 message",
+            "result": "data: { error: Error }"
+          }
+        ]
+      </script>
 
-    <!-- ── 事实带 ─────────────────────────────────────────── -->
-    <section class="facts" aria-label="Lite Log 关键事实">
-      <div class="facts__inner">
-        <div class="fact">
-          <span class="fact__value" data-count="0">0</span>
-          <span class="fact__label">运行时依赖</span>
+      <!-- ── 事实带 ─────────────────────────────────────────── -->
+      <section class="facts" aria-label="Lite Log 关键事实">
+        <div class="facts__inner">
+          <div class="fact">
+            <span class="fact__value" data-count="0">0</span>
+            <span class="fact__label">运行时依赖</span>
+          </div>
+          <div class="fact">
+            <span class="fact__value" data-count="5">5</span>
+            <span class="fact__label">日志级别</span>
+          </div>
+          <div class="fact">
+            <span class="fact__value fact__value--mono">%c</span>
+            <span class="fact__label">原生 CSS 彩色输出</span>
+          </div>
+          <div class="fact">
+            <span class="fact__value">3</span>
+            <span class="fact__label">构建产物（ESM/CJS/UMD）</span>
+          </div>
         </div>
-        <div class="fact">
-          <span class="fact__value" data-count="5">5</span>
-          <span class="fact__label">日志级别</span>
-        </div>
-        <div class="fact">
-          <span class="fact__value fact__value--mono">%c</span>
-          <span class="fact__label">原生 CSS 彩色输出</span>
-        </div>
-        <div class="fact">
-          <span class="fact__value">3</span>
-          <span class="fact__label">构建产物（ESM/CJS/UMD）</span>
-        </div>
-      </div>
-    </section>
+      </section>
 
-    <!-- ── 为什么 ─────────────────────────────────────────── -->
-    <section class="why section" id="why">
-      <div class="section__head">
-        <p class="eyebrow">为什么是 Lite Log</p>
-        <h2 class="section__title">浏览器日志，就该这么轻。</h2>
-        <p class="section__sub">不需要文件系统、不需要 chalk——浏览器原生能力解决一切。</p>
-      </div>
-      <div class="why__grid">
-        <article class="card reveal">
-          <div class="card__icon" aria-hidden="true">%</div>
-          <h3 class="card__title">原生彩色输出</h3>
-          <p class="card__body">用浏览器原生 <code>%c</code> CSS 语法给每个级别上色——无 ANSI 码、无 chalk。</p>
-          <pre class="card__code"><code>console.log(<span class="tok-str">'%c...'</span>, <span class="tok-str">'color: #22d3ee'</span>)
+      <!-- ── 为什么 ─────────────────────────────────────────── -->
+      <section class="why section" id="why">
+        <div class="section__head">
+          <p class="eyebrow">为什么是 Lite Log</p>
+          <h2 class="section__title">浏览器日志，就该这么轻。</h2>
+          <p class="section__sub">不需要文件系统、不需要 chalk——浏览器原生能力解决一切。</p>
+        </div>
+        <div class="why__grid">
+          <article class="card reveal">
+            <div class="card__icon" aria-hidden="true">%</div>
+            <h3 class="card__title">原生彩色输出</h3>
+            <p class="card__body">
+              用浏览器原生 <code>%c</code> CSS 语法给每个级别上色——无 ANSI 码、无 chalk。
+            </p>
+            <pre
+              class="card__code"
+            ><code>console.log(<span class="tok-str">'%c...'</span>, <span class="tok-str">'color: #22d3ee'</span>)
 <span class="tok-comment">// info → 青色 · warn → 琥珀 · error → 红</span></code></pre>
-        </article>
-        <article class="card reveal">
-          <div class="card__icon" aria-hidden="true">?</div>
-          <h3 class="card__title">调用位置追踪</h3>
-          <p class="card__body">解析 Error 调用栈（LRU 缓存），显示源文件与行号。</p>
-          <pre class="card__code"><code><span class="tok-comment">// 输出中自动带上调用位置</span>
+          </article>
+          <article class="card reveal">
+            <div class="card__icon" aria-hidden="true">?</div>
+            <h3 class="card__title">调用位置追踪</h3>
+            <p class="card__body">解析 Error 调用栈（LRU 缓存），显示源文件与行号。</p>
+            <pre class="card__code"><code><span class="tok-comment">// 输出中自动带上调用位置</span>
 logger.info(<span class="tok-str">'Fetched user'</span>, { userId: <span class="tok-num">123</span> })
 <span class="tok-comment">// → utils/user.ts:42</span></code></pre>
-        </article>
-        <article class="card reveal">
-          <div class="card__icon" aria-hidden="true">!</div>
-          <h3 class="card__title">自定义 formatter</h3>
-          <p class="card__body"><code>format.formatter</code> 接收完整 <code>LogEntry</code>，完全掌控输出。</p>
-          <pre class="card__code"><code>format: {
+          </article>
+          <article class="card reveal">
+            <div class="card__icon" aria-hidden="true">!</div>
+            <h3 class="card__title">自定义 formatter</h3>
+            <p class="card__body">
+              <code>format.formatter</code> 接收完整 <code>LogEntry</code>，完全掌控输出。
+            </p>
+            <pre class="card__code"><code>format: {
   formatter: (entry) =&gt;
     <span class="tok-str">`[${entry.level.toUpperCase()}] ${entry.message}`</span>,
 }</code></pre>
-        </article>
-      </div>
-    </section>
+          </article>
+        </div>
+      </section>
 
-    <!-- ── 用法演示 ───────────────────────────────────────── -->
-    <section class="demo section" id="demo">
-      <div class="section__head">
-        <p class="eyebrow">用法</p>
-        <h2 class="section__title">从默认实例到精细控制。</h2>
-        <p class="section__sub">默认导出、独立实例、子 logger、运行时配置更新。</p>
-      </div>
+      <!-- ── 用法演示 ───────────────────────────────────────── -->
+      <section class="demo section" id="demo">
+        <div class="section__head">
+          <p class="eyebrow">用法</p>
+          <h2 class="section__title">从默认实例到精细控制。</h2>
+          <p class="section__sub">默认导出、独立实例、子 logger、运行时配置更新。</p>
+        </div>
 
-      <div class="demo__tabs" role="tablist" aria-label="用法示例">
-        <button class="demo__tab is-active" role="tab" aria-selected="true" aria-controls="tab-basic" data-tab="basic">快速开始</button>
-        <button class="demo__tab" role="tab" aria-selected="false" aria-controls="tab-child" data-tab="child">子 logger</button>
-        <button class="demo__tab" role="tab" aria-selected="false" aria-controls="tab-config" data-tab="config">运行时更新</button>
-      </div>
+        <div class="demo__tabs" role="tablist" aria-label="用法示例">
+          <button
+            class="demo__tab is-active"
+            role="tab"
+            aria-selected="true"
+            aria-controls="tab-basic"
+            data-tab="basic"
+          >
+            快速开始
+          </button>
+          <button
+            class="demo__tab"
+            role="tab"
+            aria-selected="false"
+            aria-controls="tab-child"
+            data-tab="child"
+          >
+            子 logger
+          </button>
+          <button
+            class="demo__tab"
+            role="tab"
+            aria-selected="false"
+            aria-controls="tab-config"
+            data-tab="config"
+          >
+            运行时更新
+          </button>
+        </div>
 
-      <div class="demo__panel is-active" id="tab-basic" role="tabpanel" data-panel="basic">
-        <pre class="demo__code"><code><span class="tok-var">import</span> logger <span class="tok-var">from</span> <span class="tok-str">'@chaeco/lite-log'</span>;
+        <div class="demo__panel is-active" id="tab-basic" role="tabpanel" data-panel="basic">
+          <pre
+            class="demo__code"
+          ><code><span class="tok-var">import</span> logger <span class="tok-var">from</span> <span class="tok-str">'@chaeco/lite-log'</span>;
 
 logger.info(<span class="tok-str">'App started'</span>);
 logger.debug(<span class="tok-str">'Fetched user'</span>, { userId: <span class="tok-num">123</span> });
@@ -185,10 +228,12 @@ logger.error(<span class="tok-str">'Request failed'</span>, <span class="tok-var
 
 <span class="tok-comment">// 直接传 Error —— message 自动提取</span>
 logger.error(<span class="tok-var">new</span> Error(<span class="tok-str">'unexpected state'</span>));</code></pre>
-      </div>
+        </div>
 
-      <div class="demo__panel" id="tab-child" role="tabpanel" data-panel="child">
-        <pre class="demo__code"><code><span class="tok-var">import</span> { Logger } <span class="tok-var">from</span> <span class="tok-str">'@chaeco/lite-log'</span>;
+        <div class="demo__panel" id="tab-child" role="tabpanel" data-panel="child">
+          <pre
+            class="demo__code"
+          ><code><span class="tok-var">import</span> { Logger } <span class="tok-var">from</span> <span class="tok-str">'@chaeco/lite-log'</span>;
 
 <span class="tok-var">const</span> log = <span class="tok-var">new</span> Logger({
   name: <span class="tok-str">'payment'</span>,
@@ -204,10 +249,10 @@ httpLog.debug(<span class="tok-str">'GET /api/user 200'</span>);
 <span class="tok-comment">// 子级单独覆盖</span>
 <span class="tok-var">const</span> silentChild = log.child(<span class="tok-str">'silent'</span>,
   { console: { enabled: <span class="tok-kw">false</span> } });</code></pre>
-      </div>
+        </div>
 
-      <div class="demo__panel" id="tab-config" role="tabpanel" data-panel="config">
-        <pre class="demo__code"><code><span class="tok-comment">// 任意组合的运行时更新</span>
+        <div class="demo__panel" id="tab-config" role="tabpanel" data-panel="config">
+          <pre class="demo__code"><code><span class="tok-comment">// 任意组合的运行时更新</span>
 log.updateConfig({
   level: <span class="tok-str">'error'</span>,
   console: { colors: <span class="tok-kw">false</span> },
@@ -223,56 +268,100 @@ log.configureFormat({
 <span class="tok-var">const</span> handler = (event) =&gt; console.log(event.data);
 log.on(<span class="tok-str">'levelChange'</span>, handler);
 log.off(<span class="tok-str">'levelChange'</span>, handler);</code></pre>
-      </div>
-    </section>
-
-    <!-- ── API 参考 ───────────────────────────────────────── -->
-    <section class="honest section" id="api">
-      <div class="section__head">
-        <p class="eyebrow">API 参考</p>
-        <h2 class="section__title">小而完整的方法面。</h2>
-        <p class="section__sub">记录、配置、子级与钩子——一眼看全。</p>
-      </div>
-      <div class="table-wrap reveal">
-        <table>
-          <thead>
-            <tr><th>方法</th><th>签名</th><th>说明</th></tr>
-          </thead>
-          <tbody>
-            <tr><td><code>debug/info/warn/error</code></td><td><code>(...args) =&gt; void</code></td><td>分级记录</td></tr>
-            <tr><td><code>setLevel / getLevel</code></td><td><code>(level) / () =&gt; LogLevel</code></td><td>运行时调整级别</td></tr>
-            <tr><td><code>child</code></td><td><code>(name, options?) =&gt; Logger</code></td><td>命名空间子 logger</td></tr>
-            <tr><td><code>on / off</code></td><td><code>(type, handler) =&gt; void</code></td><td>事件监听</td></tr>
-            <tr><td><code>updateConfig</code></td><td><code>(options) =&gt; void</code></td><td>部分更新任意配置</td></tr>
-            <tr><td><code>configureFormat</code></td><td><code>(options) =&gt; void</code></td><td>仅更新 format</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- ── 安装 / CTA ─────────────────────────────────────── -->
-    <section class="cta section" id="install">
-      <div class="cta__box">
-        <p class="eyebrow">开始使用</p>
-        <h2 class="cta__title">零依赖，零负担。</h2>
-        <pre class="cta__cmd"><code>$ npm install @chaeco/lite-log</code><span class="cta__cursor" aria-hidden="true"></span></pre>
-        <p class="cta__note">ESM / CJS / UMD · 全 TypeScript · MIT</p>
-        <div class="cta__actions">
-          <a class="btn btn--solid" href="https://github.com/chaeco/lite-log" target="_blank" rel="noopener">GitHub →</a>
-          <a class="btn btn--ghost" href="https://github.com/chaeco/lite-log#readme" target="_blank" rel="noopener">阅读文档</a>
         </div>
+      </section>
+
+      <!-- ── API 参考 ───────────────────────────────────────── -->
+      <section class="honest section" id="api">
+        <div class="section__head">
+          <p class="eyebrow">API 参考</p>
+          <h2 class="section__title">小而完整的方法面。</h2>
+          <p class="section__sub">记录、配置、子级与钩子——一眼看全。</p>
+        </div>
+        <div class="table-wrap reveal">
+          <table>
+            <thead>
+              <tr>
+                <th>方法</th>
+                <th>签名</th>
+                <th>说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>debug/info/warn/error</code></td>
+                <td><code>(...args) =&gt; void</code></td>
+                <td>分级记录</td>
+              </tr>
+              <tr>
+                <td><code>setLevel / getLevel</code></td>
+                <td><code>(level) / () =&gt; LogLevel</code></td>
+                <td>运行时调整级别</td>
+              </tr>
+              <tr>
+                <td><code>child</code></td>
+                <td><code>(name, options?) =&gt; Logger</code></td>
+                <td>命名空间子 logger</td>
+              </tr>
+              <tr>
+                <td><code>on / off</code></td>
+                <td><code>(type, handler) =&gt; void</code></td>
+                <td>事件监听</td>
+              </tr>
+              <tr>
+                <td><code>updateConfig</code></td>
+                <td><code>(options) =&gt; void</code></td>
+                <td>部分更新任意配置</td>
+              </tr>
+              <tr>
+                <td><code>configureFormat</code></td>
+                <td><code>(options) =&gt; void</code></td>
+                <td>仅更新 format</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ── 安装 / CTA ─────────────────────────────────────── -->
+      <section class="cta section" id="install">
+        <div class="cta__box">
+          <p class="eyebrow">开始使用</p>
+          <h2 class="cta__title">零依赖，零负担。</h2>
+          <pre
+            class="cta__cmd"
+          ><code>$ npm install @chaeco/lite-log</code><span class="cta__cursor" aria-hidden="true"></span></pre>
+          <p class="cta__note">ESM / CJS / UMD · 全 TypeScript · MIT</p>
+          <div class="cta__actions">
+            <a
+              class="btn btn--solid"
+              href="https://github.com/chaeco/lite-log"
+              target="_blank"
+              rel="noopener"
+              >GitHub →</a
+            >
+            <a
+              class="btn btn--ghost"
+              href="https://github.com/chaeco/lite-log#readme"
+              target="_blank"
+              rel="noopener"
+              >阅读文档</a
+            >
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="footer__inner">
+        <span class="brand"
+          ><span class="brand__mark" aria-hidden="true">&gt;_</span> lite-log</span
+        >
+        <p>轻，但完整 · 浏览器优先 · 零依赖</p>
+        <p class="footer__meta">MIT License · @chaeco/lite-log</p>
       </div>
-    </section>
-  </main>
+    </footer>
 
-  <footer class="footer">
-    <div class="footer__inner">
-      <span class="brand"><span class="brand__mark" aria-hidden="true">&gt;_</span> lite-log</span>
-      <p>轻，但完整 · 浏览器优先 · 零依赖</p>
-      <p class="footer__meta">MIT License · @chaeco/lite-log</p>
-    </div>
-  </footer>
-
-  <script src="app.js"></script>
-</body>
+    <script src="app.js"></script>
+  </body>
 </html>
