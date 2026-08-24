@@ -1,6 +1,6 @@
 {
   "name": "@chaeco/lite-log",
-  "version": "0.0.9",
+  "version": "0.0.10",
   "description": "A lightweight frontend logging library, stripped from @chaeco/logger (no filesystem)",
   "keywords": [
     "logger",
@@ -49,7 +49,6 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "prepare": "husky",
     "prepublishOnly": "npm run build"
   },
   "devDependencies": {
@@ -60,22 +59,11 @@
     "@vitest/coverage-v8": "^3.0.0",
     "eslint": "^10.0.0",
     "eslint-config-prettier": "^9.1.0",
-    "husky": "^9.1.7",
-    "lint-staged": "^16.4.0",
     "prettier": "^3.4.2",
     "rollup": "^4.29.1",
     "rollup-plugin-dts": "^6.1.1",
     "tslib": "^2.8.1",
     "typescript": "^5.7.3",
     "vitest": "^3.0.0"
-  },
-  "lint-staged": {
-    "*.ts": [
-      "eslint --fix",
-      "prettier --write"
-    ],
-    "*.{json,md}": [
-      "prettier --write"
-    ]
   }
 }
