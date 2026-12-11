@@ -251,6 +251,9 @@ npm run lint           # eslint
 npm run verify:pack    # publint — validate package exports
 ```
 
+Development requires Node ≥ 22.12 (vitest 5). The published package targets ES2018, has
+zero runtime dependencies and uses no Node-only APIs.
+
 ## Project Structure
 
 ```

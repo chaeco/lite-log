@@ -48,7 +48,7 @@
     "dist"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && rollup -c rollup.config.ts --configPlugin typescript && node scripts/finalize-dist.mjs",
@@ -66,19 +66,19 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@rollup/plugin-terser": "^0.4.4",
+    "@rollup/plugin-terser": "^1.1.0",
     "@rollup/plugin-typescript": "^12.1.2",
     "@types/node": "^22.20.8",
     "@typescript-eslint/eslint-plugin": "^8.10.0",
     "@typescript-eslint/parser": "^8.10.0",
-    "@vitest/coverage-v8": "^3.0.0",
+    "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^10.0.0",
-    "eslint-config-prettier": "^9.1.0",
+    "eslint-config-prettier": "^10.2.0",
     "prettier": "^3.4.2",
     "rollup": "^4.29.1",
     "rollup-plugin-dts": "^6.1.1",
     "tslib": "^2.8.1",
     "typescript": "^5.7.3",
-    "vitest": "^3.0.0"
+    "vitest": "^5.1.2"
   }
 }

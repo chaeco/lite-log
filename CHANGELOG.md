@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **开发工具链** — `vitest` / `@vitest/coverage-v8` 升级到 5.1.2（修复 devDependencies 中 2 个 critical、4 个 moderate 漏洞）、`@rollup/plugin-terser` 升级到 1.1.0（修复 serialize-javascript 的 high）、`eslint-config-prettier` 升级到 10；`npm audit`（含 devDependencies）归零。
+- **CI / 运行时声明** — 测试矩阵调整为 Node 22 / 24 / 26（vitest 5 要求 Node ≥ 22.12）；`engines.node` 提升到 `>=20`。
+
 ## [0.0.11] - 2026-12-11
 
 ### Breaking Changes

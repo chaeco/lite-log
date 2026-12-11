@@ -250,6 +250,8 @@ npm run lint           # eslint
 npm run verify:pack    # publint —— 校验 package exports
 ```
 
+开发环境要求 Node ≥ 22.12（vitest 5）。发布产物目标是 ES2018，零运行时依赖，不使用任何 Node 专有 API。
+
 ## 目录结构
 
 ```
