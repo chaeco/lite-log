@@ -1,0 +1,87 @@
+# @chaeco/lite-log
+> A browser-first TypeScript logging library that writes leveled, timestamped, caller-located entries to the console and to sinks, with zero runtime dependencies.
+
+## Quick facts
+
+- Package: `@chaeco/lite-log` — MIT, published on npm
+- Version: `0.0.12`
+- Runtime dependencies: `0` — `package.json` has no `dependencies` field
+- Node: `>=20` (`engines.node`); repo tooling additionally needs vitest 5's `^22.12 || ^24 || >=26`
+- Module formats: ESM `dist/index.js`, CJS `dist/index.cjs`, UMD `dist/index.umd.js` (minified, global `LiteLog`); types `dist/index.d.ts` + `dist/index.d.cts`
+- Install: `npm install @chaeco/lite-log`
+
+## Minimal example
+
+```ts
+import logger, { Logger } from '@chaeco/lite-log';
+
+logger.info('App started'); // default instance: name 'app', level 'info'
+
+const http = new Logger({ name: 'http' }).child('request');
+http.setLevel('debug');
+http.debug('GET /users', { status: 200 }); // name prefix: http:request
+
+const stop = http.addSink((entry) => console.info('[sink]', entry.level, entry.message));
+http.info('POST /users'); // console output and sink delivery
+stop();
+```
+
+## Docs
+
+- [README](README.md): install, quick start, per-symbol API contracts, behaviour, errors and compatibility (English)
+- [README.zh-CN](README.zh-CN.md): Chinese edition with the same sections, tables and code blocks
+- [ARCHITECTURE](ARCHITECTURE.md): module layout, config resolution through the parent chain, log pipeline, build outputs (bilingual)
+- [CHANGELOG](CHANGELOG.md): release history, breaking changes per version
+- [AGENTS.md](AGENTS.md): repository map, commands, conventions and verification checklist for coding agents
+
+## API
+
+Values exported from the package entry:
+
+- `logger: Logger` — default instance (`name: 'app'`, level `info`) with an `onError` that writes `[lite-log] <context>: <message>` to `console.warn`; also the default export
+- `Logger` — the class; construct with `new Logger(options?, parent?)`
+
+`Logger` members:
+
+- `debug(...args: unknown[]): void` — log at `debug`; writes via `console.debug` (falls back to `console.log`)
+- `info(...args: unknown[]): void` — log at `info`; writes via `console.log`
+- `warn(...args: unknown[]): void` — log at `warn`; writes via `console.warn`
+- `error(...args: unknown[]): void` — log at `error`; writes via `console.error`
+- `setLevel(level: LogLevel): void` — change the threshold; an unknown value warns and keeps the current level
+- `getLevel(): LogLevel` — effective threshold, resolved through the parent chain
+- `isLevelEnabled(level: LogLevel): boolean` — whether `level` would be emitted; call it before building expensive arguments
+- `child(name: string, options?: Pick<LoggerOptions, 'level' | 'format' | 'errorHandling' | 'console' | 'sinks'>): Logger` — namespaced logger that inherits unset options live from its parent
+- `on(type: LoggerEventType, handler: LoggerEventHandler): void` — subscribe; the same handler registered twice is stored once
+- `off(type: LoggerEventType, handler: LoggerEventHandler): void` — unsubscribe; removes every registration of that handler
+- `addSink(sink: LogSink): () => void` — register an outlet for structured entries; returns an unregister function
+- `formatEntry(entry: LogEntry): string` — render an entry as plain text (the same text the console shows in plain mode)
+- `updateConfig(options: LoggerOptions): void` — partial update of `level`, `console`, `format`, `errorHandling`, `sinks`
+- `configureFormat(options: Partial<FormatOptions>): void` — per-key format update; passing `undefined` restores the default
+- `configureErrorHandling(options: ErrorHandlingOptions): void` — set `onError`; `undefined` stops inheritance from the parent
+
+Types exported from the package entry:
+
+- `LogLevel = 'debug' | 'info' | 'warn' | 'error' | 'silent'` — threshold values (`silent` disables all output)
+- `LogMethod = 'debug' | 'info' | 'warn' | 'error'` — the levels that can appear on a `LogEntry`
+- `LoggerOptions` — `level?`, `console?`, `name?`, `format?`, `errorHandling?`, `sinks?`
+- `ConsoleOptions` — `enabled?` (default `true`), `colors?`, `timestamp?` (default `true`)
+- `FormatOptions` — `timestampFormat?`, `timeZone?`, `formatter?`, `includeStack?`, `includeName?`, `enabled?` (deprecated no-op)
+- `ErrorHandlingOptions` — `onError?(error: Error, context: string)`
+- `LogEntry` — `level`, `message`, `timestamp` (UTC ISO 8601), `name?`, `file?`, `line?`, `data?`
+- `LogSink = (entry: LogEntry) => void` — outlet signature
+- `LoggerEventType = 'levelChange'` — the only event type
+- `LoggerEvent` — `type`, `message`, `timestamp` (UTC ISO 8601), `data?`
+- `LoggerEventHandler = (event: LoggerEvent) => void` — listener signature
+
+## Constraints
+
+- No filesystem, no transports, no network: shipping, buffering, sampling and rotation are yours to build on top of `addSink`.
+- No Node-only APIs; the package runs in browsers, Web Workers and SSR. `console` must exist, otherwise console output is skipped.
+- Colour output uses V8/Blink `%c` CSS and is enabled by default only where `window` and `window.document` exist. Forcing `console.colors: true` in Node or a Worker prints the literal `%c` directives and CSS text.
+- Caller `file` / `line` come from an `Error` stack. Frames from `node_modules`, `node:internal`, `<anonymous>` and `native` are skipped, so a logger wrapped by a library may attribute the call to the library frame.
+- One event type only: `levelChange`. There are no hooks for individual log entries — use `addSink` for that.
+- `name` is fixed at construction; `updateConfig` ignores it.
+- A threshold change is not retroactive and no buffered entries are replayed.
+- Every public method returns synchronously: `void`, `boolean`, `LogLevel`, `Logger`, `string` or an unregister function. Nothing is queued, batched or debounced.
+- The library never throws. Internal failures (custom formatter, event listener, sink) are reported to `errorHandling.onError`; without an `onError` they are swallowed.
+- `format.enabled` is deprecated and ignored; supplying `format.formatter` is what replaces the built-in format.

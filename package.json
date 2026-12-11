@@ -45,7 +45,10 @@
     "registry": "https://registry.npmjs.org/"
   },
   "files": [
-    "dist"
+    "dist",
+    "llms.txt",
+    "llms-full.txt",
+    "AGENTS.md"
   ],
   "engines": {
     "node": ">=20"
@@ -61,6 +64,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
+    "docs:llms": "node scripts/build-llms.mjs",
     "verify:pack": "npx --yes publint",
     "prepublishOnly": "npm run build"
   },

@@ -1,3 +1,14 @@
+---
+title: lite-log architecture
+summary: How @chaeco/lite-log is layered and what it does per log call — config resolution through the parent chain, the log pipeline, caller resolution, child loggers, build outputs and quality gates.
+tags:
+  - architecture
+  - logging
+  - browser
+  - typescript
+  - rollup
+---
+
 # Architecture / 架构说明
 
 [English](#architecture-overview) | [中文](#架构说明)

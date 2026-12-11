@@ -140,7 +140,8 @@ vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 .DS_Store
 
-# Local AI assistant files (not published)
-AGENTS.md
+# Local AI assistant files
+# AGENTS.md 已发布（package.json 的 files 数组包含它），因此不再忽略
+# AGENTS.md
 .agents/
 .alma-snapshots
