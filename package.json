@@ -1,6 +1,6 @@
 {
   "name": "@chaeco/lite-log",
-  "version": "0.0.10",
+  "version": "0.0.11",
   "description": "A lightweight frontend logging library, stripped from @chaeco/logger (no filesystem)",
   "keywords": [
     "logger",
@@ -13,7 +13,7 @@
   "author": "chaeco",
   "repository": {
     "type": "git",
-    "url": "https://github.com/chaeco/lite-log.git"
+    "url": "git+https://github.com/chaeco/lite-log.git"
   },
   "bugs": {
     "url": "https://github.com/chaeco/lite-log/issues"
@@ -24,12 +24,21 @@
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "browser": "./dist/index.js",
+  "unpkg": "./dist/index.umd.js",
+  "jsdelivr": "./dist/index.umd.js",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
-    }
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
   },
   "publishConfig": {
     "access": "public",
@@ -38,10 +47,13 @@
   "files": [
     "dist"
   ],
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
-    "build": "rm -rf dist && rollup -c rollup.config.ts --configPlugin typescript",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && rollup -c rollup.config.ts --configPlugin typescript && node scripts/finalize-dist.mjs",
     "build:watch": "rollup -c rollup.config.ts --configPlugin typescript -w",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
     "lint": "eslint src tests --ext .ts",
     "lint:fix": "eslint src tests --ext .ts --fix",
     "format": "prettier --write .",
@@ -49,11 +61,14 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
+    "verify:pack": "npx --yes publint",
     "prepublishOnly": "npm run build"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@rollup/plugin-terser": "^0.4.4",
     "@rollup/plugin-typescript": "^12.1.2",
+    "@types/node": "^22.20.8",
     "@typescript-eslint/eslint-plugin": "^8.10.0",
     "@typescript-eslint/parser": "^8.10.0",
     "@vitest/coverage-v8": "^3.0.0",

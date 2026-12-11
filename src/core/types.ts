@@ -10,6 +10,11 @@
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error' | 'silent';
 
 /**
+ * 可输出的日志级别（`silent` 是阈值而不是级别，日志条目不会带有 `silent`）
+ */
+export type LogMethod = 'debug' | 'info' | 'warn' | 'error';
+
+/**
  * Logger 配置选项
  */
 export interface LoggerOptions {
@@ -23,6 +28,8 @@ export interface LoggerOptions {
   format?: FormatOptions;
   /** 错误处理配置 */
   errorHandling?: ErrorHandlingOptions;
+  /** 日志出口（transport / sink），与 console 输出相互独立 */
+  sinks?: LogSink[];
 }
 
 /**
@@ -31,7 +38,10 @@ export interface LoggerOptions {
 export interface ConsoleOptions {
   /** 是否启用控制台输出，默认为 true */
   enabled?: boolean;
-  /** 是否启用彩色输出，默认为 true */
+  /**
+   * 是否启用彩色输出
+   * @remarks 默认值取决于宿主环境：浏览器主线程为 true，Node/Worker 等无 CSS 环境下为 false
+   */
   colors?: boolean;
   /** 是否显示时间戳，默认为 true */
   timestamp?: boolean;
@@ -42,10 +52,10 @@ export interface ConsoleOptions {
  */
 export interface LogEntry {
   /** 日志等级 */
-  level: LogLevel;
+  level: LogMethod;
   /** 日志消息内容 */
   message: string;
-  /** 时间戳 */
+  /** 时间戳（ISO 8601，UTC） */
   timestamp: string;
   /** Logger 名称 */
   name?: string;
@@ -53,9 +63,22 @@ export interface LogEntry {
   file?: string;
   /** 调用者行号 */
   line?: number;
-  /** 附加数据 */
-  data?: unknown;
+  /**
+   * 附加数据
+   * @remarks
+   * 始终是"消息后的额外参数"组成的数组：
+   * - `log.info('msg', a, b)` → `[a, b]`
+   * - `log.error(err)` → `[err]`（保留原始堆栈）
+   * 没有额外参数时为 `undefined`。
+   */
+  data?: unknown[];
 }
+
+/**
+ * 日志出口：每条通过等级过滤的日志都会调用一次，与 console 是否启用无关
+ * @remarks 抛出的异常会交给 `errorHandling.onError`（context 为 'sink'），不影响其他 sink。
+ */
+export type LogSink = (entry: LogEntry) => void;
 
 /**
  * Logger 事件类型
@@ -75,7 +98,7 @@ export interface LoggerEvent {
   type: LoggerEventType;
   /** 事件消息 */
   message: string;
-  /** 事件发生的时间戳 */
+  /** 事件发生的时间戳（ISO 8601，UTC） */
   timestamp: string;
   /** 事件的附加数据 */
   data?: unknown;
@@ -89,7 +112,15 @@ export interface FormatOptions {
   enabled?: boolean;
   /** 时间戳输出格式：'iso' | 'time' | 'datetime'，默认 'time' */
   timestampFormat?: 'iso' | 'time' | 'datetime';
-  /** 自定义格式化函数 */
+  /**
+   * 时间戳时区：'local' | 'utc'，默认 'local'
+   * @remarks 日志是给人看的，默认本地时间；'iso' 格式始终输出 UTC ISO 字符串。
+   */
+  timeZone?: 'local' | 'utc';
+  /**
+   * 自定义格式化函数
+   * @remarks 传入 `undefined` 可清除已设置的自定义 formatter 并回到默认格式。
+   */
   formatter?: (entry: LogEntry) => string;
   /** 是否包含调用栈信息，默认为 true */
   includeStack?: boolean;
@@ -101,6 +132,10 @@ export interface FormatOptions {
  * 错误处理配置选项
  */
 export interface ErrorHandlingOptions {
-  /** 错误回调函数 */
+  /**
+   * 错误回调函数
+   * @remarks context 取值：'formatter'（自定义 formatter 抛错）、
+   * 'eventHandler'（事件监听器抛错）、'sink'（日志出口抛错）。
+   */
   onError?: (error: Error, context: string) => void;
 }

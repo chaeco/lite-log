@@ -206,6 +206,25 @@ pre {
   padding: 9px 18px;
 }
 
+.nav__lang {
+  font-size: 0.82rem;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--text-dim);
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  white-space: nowrap;
+  transition:
+    color 0.2s,
+    border-color 0.2s;
+}
+.nav__lang:hover {
+  color: var(--text);
+  border-color: var(--line-strong);
+  text-decoration: none;
+}
+
 /* ── 按钮 ──────────────────────────────────────────────────────────────── */
 
 .btn {
@@ -968,6 +987,25 @@ pre {
 }
 
 @media (max-width: 640px) {
+  .nav__cta {
+    margin-left: auto;
+  }
+
+  .nav__lang {
+    margin-left: 4px;
+  }
+
+  .demo__tabs {
+    display: flex;
+    flex-wrap: wrap;
+    width: 100%;
+  }
+
+  .demo__tab {
+    flex: 1 0 auto;
+    padding: 9px 12px;
+  }
+
   .section {
     padding: 72px 20px;
   }

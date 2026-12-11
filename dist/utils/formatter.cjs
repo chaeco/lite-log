@@ -2,188 +2,161 @@
 
 var colorUtils = require('./color-utils.cjs');
 
+const pad2 = (value) => (value < 10 ? `0${value}` : String(value));
+const pad3 = (value) => value.toString().padStart(3, '0');
 /**
- * 将时间戳字符串按格式简化输出
+ * 按格式/时区输出时间戳
+ * @remarks `iso` 始终是 UTC ISO 字符串；`time` / `datetime` 按时区输出人类可读时间。
  */
-function formatTimestamp(ts, fmt) {
-    switch (fmt) {
-        case 'time':
-            return ts.slice(11, 23); // HH:mm:ss.mmm
-        case 'datetime':
-            return ts.slice(0, 23).replace('T', ' '); // YYYY-MM-DD HH:mm:ss.mmm
-        case 'iso':
-        default:
-            return ts;
+function formatTimestamp(timestamp, format, timeZone) {
+    if (format === 'iso')
+        return timestamp;
+    if (timeZone === 'utc') {
+        // ISO 字符串本身就是 UTC：直接切片比建 Date 更便宜
+        return format === 'time' ? timestamp.slice(11, 23) : timestamp.slice(0, 23).replace('T', ' ');
     }
+    const date = new Date(timestamp);
+    if (Number.isNaN(date.getTime()))
+        return timestamp;
+    const time = `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}.${pad3(date.getMilliseconds())}`;
+    if (format === 'time')
+        return time;
+    return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${time}`;
 }
 /**
- * 日志格式化器
- * @internal
- * 负责将 LogEntry 转换为可输出的字符串。
- * - `formatConsoleMessage`: 返回 `string[]`，第 0 项为
- *   带 %c 占位符的格式串，后续项为对应 CSS 样式字符串（浏览器彩色模式）；
- *   无色模式下返回单元素数组 `[plainText]`。
- * - `formatMessage`: 返回纯文本字符串，用于 MemoryTransport 等场景。
+ * 格式化为纯文本字符串（适合 sink / 测试 / 记录场景）
  */
-class LogFormatter {
-    constructor(settings) {
-        this.settings = settings;
+function formatMessage(entry, settings) {
+    return buildPlainText(entry, settings);
+}
+/**
+ * 格式化为控制台输出参数数组
+ * @remarks
+ * 彩色模式返回 `[formatString, ...cssStyles, message, ...data]`。
+ * **消息与数据不参与格式串拼接**，因此消息里出现 `%s` / `%c` 不会被 console
+ * 当作格式指令消费掉；只有时间戳/名称/位置这些库自身生成的内容需要转义 `%`。
+ * 无色模式返回 `[plainText]`。
+ */
+function formatConsoleMessage(entry, settings) {
+    var _a;
+    if (!settings.colors)
+        return [buildPlainText(entry, settings)];
+    const formatParts = [];
+    const styles = [];
+    if (settings.timestamp) {
+        formatParts.push(`%c[${escapePlaceholders(formatTimestamp(entry.timestamp, settings.timestampFormat, settings.timeZone))}]`);
+        styles.push(colorUtils.ColorUtils.timestampStyle);
     }
-    /** 获取控制台是否启用颜色 */
-    get consoleColors() {
-        return this.settings.consoleColors;
+    if (settings.includeName && entry.name) {
+        formatParts.push(`%c[${escapePlaceholders(entry.name)}]`);
+        styles.push(colorUtils.ColorUtils.nameStyle);
     }
-    /** 设置控制台是否启用颜色 */
-    setConsoleColors(enabled) {
-        this.settings.consoleColors = enabled;
+    formatParts.push(`%c${entry.level.toUpperCase().padEnd(5)}`);
+    styles.push(colorUtils.ColorUtils.getLevelStyle(entry.level));
+    const location = formatLocation(entry, settings);
+    if (location) {
+        formatParts.push(`%c${escapePlaceholders(location)}`);
+        styles.push(colorUtils.ColorUtils.locationStyle);
     }
-    /** 获取控制台是否启用时间戳 */
-    get consoleTimestamp() {
-        return this.settings.consoleTimestamp;
-    }
-    /** 设置控制台是否启用时间戳 */
-    setConsoleTimestamp(enabled) {
-        this.settings.consoleTimestamp = enabled;
-    }
-    /** 获取格式化配置的只读快照 */
-    getFormatSettings() {
-        return this.settings.format;
-    }
-    /** 设置错误回调 */
-    setOnError(handler) {
-        this.settings.onError = handler;
-    }
-    /** 更新格式化选项（支持部分更新） */
-    updateFormat(options) {
-        const f = this.settings.format;
-        // options.enabled 已废弃，忽略
-        if (options.timestampFormat !== undefined)
-            f.timestampFormat = options.timestampFormat;
-        if (options.formatter !== undefined)
-            f.formatter = options.formatter;
-        if (options.includeStack !== undefined)
-            f.includeStack = options.includeStack;
-        if (options.includeName !== undefined)
-            f.includeName = options.includeName;
-    }
-    // ─── 公开格式化方法 ───────────────────────────────────────
-    /**
-     * 格式化为纯文本字符串（适合 MemoryTransport 等记录场景）
-     */
-    formatMessage(entry) {
-        var _a, _b;
-        const { format } = this.settings;
-        if (format.formatter) {
-            try {
-                return format.formatter(entry);
-            }
-            catch (e) {
-                (_b = (_a = this.settings).onError) === null || _b === void 0 ? void 0 : _b.call(_a, e instanceof Error ? e : new Error(String(e)), 'formatter');
-                // fallthrough to default format
-            }
-        }
-        return this.buildPlainText(entry);
-    }
-    /**
-     * 格式化为控制台输出参数数组。
-     * 彩色模式：`[formatStr, ...cssStyles]`，用于 `console.log(...parts)`。
-     * 无色模式：`[plainText]`。
-     */
-    formatConsoleMessage(entry) {
-        var _a, _b;
-        const { consoleColors, consoleTimestamp, format } = this.settings;
-        if (format.formatter) {
-            try {
-                return [format.formatter(entry)];
-            }
-            catch (e) {
-                (_b = (_a = this.settings).onError) === null || _b === void 0 ? void 0 : _b.call(_a, e instanceof Error ? e : new Error(String(e)), 'formatter');
-                // fallthrough to default format
-            }
-        }
-        if (!consoleColors) {
-            return [this.buildPlainText(entry, consoleTimestamp)];
-        }
-        // ── 彩色模式：构建 %c 格式串 ──
-        const fmtParts = [];
-        const styles = [];
-        // 时间戳
-        if (consoleTimestamp) {
-            fmtParts.push(`%c[${formatTimestamp(entry.timestamp, format.timestampFormat)}]`);
-            styles.push(colorUtils.ColorUtils.timestampStyle);
-        }
-        // logger 名称
-        if (format.includeName && entry.name) {
-            fmtParts.push(`%c[${entry.name}]`);
-            styles.push(colorUtils.ColorUtils.nameStyle);
-        }
-        // 日志级别
-        fmtParts.push(`%c${entry.level.toUpperCase().padEnd(5)}`);
-        styles.push(colorUtils.ColorUtils.getLevelStyle(entry.level));
-        // 调用位置
-        if (format.includeStack && entry.file && entry.line) {
-            fmtParts.push(`%c(${entry.file}:${entry.line})`);
-            styles.push(colorUtils.ColorUtils.locationStyle);
-        }
-        // 消息本体
-        fmtParts.push(`%c${entry.message}`);
+    if (entry.message) {
+        formatParts.push('%c');
         styles.push(colorUtils.ColorUtils.getMessageStyle(entry.level));
-        // 附加数据（不加 %c，直接追加到 console 参数）
-        const fmtStr = fmtParts.join(' ');
-        if (entry.data !== undefined) {
-            return [fmtStr, ...styles, entry.data];
-        }
-        return [fmtStr, ...styles];
     }
-    // ─── 私有辅助 ────────────────────────────────────────────
-    buildPlainText(entry, includeTimestamp = true) {
-        const { format } = this.settings;
-        const parts = [];
-        if (includeTimestamp) {
-            parts.push(`[${formatTimestamp(entry.timestamp, format.timestampFormat)}]`);
-        }
-        if (format.includeName && entry.name)
-            parts.push(`[${entry.name}]`);
-        parts.push(entry.level.toUpperCase().padEnd(5));
-        if (format.includeStack && entry.file && entry.line) {
-            parts.push(`(${entry.file}:${entry.line})`);
-        }
+    const parts = [formatParts.join(' '), ...styles];
+    if (entry.message)
         parts.push(entry.message);
-        if (entry.data !== undefined)
-            parts.push(this.safeStringify(entry.data));
-        return parts.join(' ');
+    if ((_a = entry.data) === null || _a === void 0 ? void 0 : _a.length)
+        parts.push(...entry.data);
+    return parts;
+}
+// ─── 私有辅助 ──────────────────────────────────────────────
+function formatLocation(entry, settings) {
+    if (!settings.includeStack || !entry.file)
+        return undefined;
+    return entry.line ? `(${entry.file}:${entry.line})` : `(${entry.file})`;
+}
+function buildPlainText(entry, settings) {
+    var _a;
+    const parts = [];
+    if (settings.timestamp) {
+        parts.push(`[${formatTimestamp(entry.timestamp, settings.timestampFormat, settings.timeZone)}]`);
     }
-    /** 安全 JSON 序列化，处理循环引用及 Error 对象的不可枚举属性 */
-    safeStringify(obj) {
-        if (obj === null || typeof obj !== 'object')
-            return String(obj);
-        // Error 的 message/name/stack 均为不可枚举属性，JSON.stringify 会返回 {}
-        if (obj instanceof Error)
-            return `[${obj.name}: ${obj.message}]`;
+    if (settings.includeName && entry.name)
+        parts.push(`[${entry.name}]`);
+    parts.push(entry.level.toUpperCase().padEnd(5));
+    const location = formatLocation(entry, settings);
+    if (location)
+        parts.push(location);
+    if (entry.message)
+        parts.push(entry.message);
+    for (const item of (_a = entry.data) !== null && _a !== void 0 ? _a : [])
+        parts.push(safeStringify(item));
+    return parts.join(' ');
+}
+/** console 的格式串会把 `%` 当占位符；库自己生成的内容需要转义 */
+function escapePlaceholders(value) {
+    return value.includes('%') ? value.replace(/%/g, '%%') : value;
+}
+/**
+ * 安全字符串化
+ * @remarks
+ * 常见路径直接走原生 `JSON.stringify`（比逐节点 replacer 快，也不分配 WeakSet）；
+ * 只有循环引用 / BigInt 等会抛错的情况才退到带保护的第二遍。
+ * Error 的 name/message/stack 是不可枚举属性，需要单独处理。
+ */
+function safeStringify(value) {
+    if (value === undefined)
+        return 'undefined';
+    if (value === null)
+        return 'null';
+    if (value instanceof Error)
+        return `[${value.name}: ${value.message}]`;
+    if (typeof value === 'bigint')
+        return `${value.toString()}n`;
+    if (typeof value !== 'object') {
         try {
-            const seen = new WeakSet();
-            return JSON.stringify(obj, 
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            (_key, value) => {
-                if (value instanceof Error)
-                    return `[${value.name}: ${value.message}]`;
-                if (typeof value === 'object' && value !== null) {
-                    if (seen.has(value))
-                        return '[Circular]';
-                    seen.add(value);
-                }
-                return value;
-            });
+            return String(value);
         }
         catch (_a) {
-            try {
-                return String(obj);
+            return '[Unserializable]';
+        }
+    }
+    try {
+        const json = JSON.stringify(value);
+        if (typeof json === 'string')
+            return json;
+    }
+    catch (_b) {
+        /* 循环引用 / BigInt 等，走下面的安全路径 */
+    }
+    try {
+        const seen = new WeakSet();
+        const json = JSON.stringify(value, (_key, item) => {
+            if (typeof item === 'bigint')
+                return `${item.toString()}n`;
+            if (item instanceof Error)
+                return `[${item.name}: ${item.message}]`;
+            if (typeof item === 'object' && item !== null) {
+                if (seen.has(item))
+                    return '[Circular]';
+                seen.add(item);
             }
-            catch (_b) {
-                return '[Unable to serialize]';
-            }
+            return item;
+        });
+        return typeof json === 'string' ? json : String(value);
+    }
+    catch (_c) {
+        try {
+            return String(value);
+        }
+        catch (_d) {
+            return '[Unserializable]';
         }
     }
 }
 
-exports.LogFormatter = LogFormatter;
+exports.formatConsoleMessage = formatConsoleMessage;
+exports.formatMessage = formatMessage;
+exports.formatTimestamp = formatTimestamp;
+exports.safeStringify = safeStringify;
+//# sourceMappingURL=formatter.cjs.map

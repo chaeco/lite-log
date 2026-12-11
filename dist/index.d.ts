@@ -9,6 +9,10 @@
  */
 type LogLevel = 'debug' | 'info' | 'warn' | 'error' | 'silent';
 /**
+ * 可输出的日志级别（`silent` 是阈值而不是级别，日志条目不会带有 `silent`）
+ */
+type LogMethod = 'debug' | 'info' | 'warn' | 'error';
+/**
  * Logger 配置选项
  */
 interface LoggerOptions {
@@ -22,6 +26,8 @@ interface LoggerOptions {
     format?: FormatOptions;
     /** 错误处理配置 */
     errorHandling?: ErrorHandlingOptions;
+    /** 日志出口（transport / sink），与 console 输出相互独立 */
+    sinks?: LogSink[];
 }
 /**
  * 控制台输出配置选项
@@ -29,7 +35,10 @@ interface LoggerOptions {
 interface ConsoleOptions {
     /** 是否启用控制台输出，默认为 true */
     enabled?: boolean;
-    /** 是否启用彩色输出，默认为 true */
+    /**
+     * 是否启用彩色输出
+     * @remarks 默认值取决于宿主环境：浏览器主线程为 true，Node/Worker 等无 CSS 环境下为 false
+     */
     colors?: boolean;
     /** 是否显示时间戳，默认为 true */
     timestamp?: boolean;
@@ -39,10 +48,10 @@ interface ConsoleOptions {
  */
 interface LogEntry {
     /** 日志等级 */
-    level: LogLevel;
+    level: LogMethod;
     /** 日志消息内容 */
     message: string;
-    /** 时间戳 */
+    /** 时间戳（ISO 8601，UTC） */
     timestamp: string;
     /** Logger 名称 */
     name?: string;
@@ -50,9 +59,21 @@ interface LogEntry {
     file?: string;
     /** 调用者行号 */
     line?: number;
-    /** 附加数据 */
-    data?: unknown;
+    /**
+     * 附加数据
+     * @remarks
+     * 始终是"消息后的额外参数"组成的数组：
+     * - `log.info('msg', a, b)` → `[a, b]`
+     * - `log.error(err)` → `[err]`（保留原始堆栈）
+     * 没有额外参数时为 `undefined`。
+     */
+    data?: unknown[];
 }
+/**
+ * 日志出口：每条通过等级过滤的日志都会调用一次，与 console 是否启用无关
+ * @remarks 抛出的异常会交给 `errorHandling.onError`（context 为 'sink'），不影响其他 sink。
+ */
+type LogSink = (entry: LogEntry) => void;
 /**
  * Logger 事件类型
  */
@@ -69,7 +90,7 @@ interface LoggerEvent {
     type: LoggerEventType;
     /** 事件消息 */
     message: string;
-    /** 事件发生的时间戳 */
+    /** 事件发生的时间戳（ISO 8601，UTC） */
     timestamp: string;
     /** 事件的附加数据 */
     data?: unknown;
@@ -82,7 +103,15 @@ interface FormatOptions {
     enabled?: boolean;
     /** 时间戳输出格式：'iso' | 'time' | 'datetime'，默认 'time' */
     timestampFormat?: 'iso' | 'time' | 'datetime';
-    /** 自定义格式化函数 */
+    /**
+     * 时间戳时区：'local' | 'utc'，默认 'local'
+     * @remarks 日志是给人看的，默认本地时间；'iso' 格式始终输出 UTC ISO 字符串。
+     */
+    timeZone?: 'local' | 'utc';
+    /**
+     * 自定义格式化函数
+     * @remarks 传入 `undefined` 可清除已设置的自定义 formatter 并回到默认格式。
+     */
     formatter?: (entry: LogEntry) => string;
     /** 是否包含调用栈信息，默认为 true */
     includeStack?: boolean;
@@ -93,133 +122,88 @@ interface FormatOptions {
  * 错误处理配置选项
  */
 interface ErrorHandlingOptions {
-    /** 错误回调函数 */
+    /**
+     * 错误回调函数
+     * @remarks context 取值：'formatter'（自定义 formatter 抛错）、
+     * 'eventHandler'（事件监听器抛错）、'sink'（日志出口抛错）。
+     */
     onError?: (error: Error, context: string) => void;
 }
 
-declare class CallerInfoHelper {
-    private readonly cache;
-    private readonly maxCacheSize;
-    constructor(maxCacheSize?: number);
-    /**
-     * 判断栈帧行是否属于 Logger 内部调用
-     * 使用正则提取方法名（不依赖类名前缀），兼容压缩后的生产构建
-     */
-    private isInternalFrame;
-    /**
-     * 获取当前调用者的文件路径和行号
-     */
-    getCallerInfo(): {
-        file?: string;
-        line?: number;
-    };
-    /** 清除缓存 */
-    clearCache(): void;
-    /** 获取缓存大小（调试用） */
-    getCacheSize(): number;
-    /**
-     * 53 位非加密哈希（双 32 位混合）
-     * 参考：https://stackoverflow.com/a/52171480
-     */
-    private simpleHash;
-    /** LRU 缓存写入：满时淘汰最旧项 */
-    private cacheResult;
-}
-
-/** 格式化器运行时配置 */
-interface FormatterSettings {
-    consoleTimestamp: boolean;
-    consoleColors: boolean;
-    /** logger 内部发生错误时的回调（如自定义 formatter 抛出异常） */
-    onError?: (error: Error, context: string) => void;
-    format: {
-        timestampFormat: 'iso' | 'time' | 'datetime';
-        formatter?: (entry: LogEntry) => string;
-        includeStack: boolean;
-        includeName: boolean;
-    };
-}
-/**
- * 日志格式化器
- * @internal
- * 负责将 LogEntry 转换为可输出的字符串。
- * - `formatConsoleMessage`: 返回 `string[]`，第 0 项为
- *   带 %c 占位符的格式串，后续项为对应 CSS 样式字符串（浏览器彩色模式）；
- *   无色模式下返回单元素数组 `[plainText]`。
- * - `formatMessage`: 返回纯文本字符串，用于 MemoryTransport 等场景。
- */
-declare class LogFormatter {
-    private settings;
-    constructor(settings: FormatterSettings);
-    /** 获取控制台是否启用颜色 */
-    get consoleColors(): boolean;
-    /** 设置控制台是否启用颜色 */
-    setConsoleColors(enabled: boolean): void;
-    /** 获取控制台是否启用时间戳 */
-    get consoleTimestamp(): boolean;
-    /** 设置控制台是否启用时间戳 */
-    setConsoleTimestamp(enabled: boolean): void;
-    /** 获取格式化配置的只读快照 */
-    getFormatSettings(): Readonly<FormatterSettings['format']>;
-    /** 设置错误回调 */
-    setOnError(handler: (error: Error, context: string) => void): void;
-    /** 更新格式化选项（支持部分更新） */
-    updateFormat(options: Partial<FormatOptions>): void;
-    /**
-     * 格式化为纯文本字符串（适合 MemoryTransport 等记录场景）
-     */
-    formatMessage(entry: LogEntry): string;
-    /**
-     * 格式化为控制台输出参数数组。
-     * 彩色模式：`[formatStr, ...cssStyles]`，用于 `console.log(...parts)`。
-     * 无色模式：`[plainText]`。
-     */
-    formatConsoleMessage(entry: LogEntry): unknown[];
-    private buildPlainText;
-    /** 安全 JSON 序列化，处理循环引用及 Error 对象的不可枚举属性 */
-    private safeStringify;
-}
-
-/**
- * Logger 依赖注入接口
- */
-interface LoggerDependencies {
-    callerInfoHelper?: CallerInfoHelper;
-    formatter?: LogFormatter;
-}
 /**
  * 日志器主类
  * @remarks
- * 扁平结构，无继承。支持多级别日志、浏览器彩色控制台输出、事件钩子与子 Logger。
+ * 扁平结构，无继承。支持多级别日志、浏览器彩色控制台输出、事件钩子、子 Logger 与自定义 sink。
+ *
+ * 配置采用“沿父链实时解析”：子 Logger 只保存自己的覆盖项，
+ * 因此父级 `setLevel()` / `updateConfig({ console: { enabled: false } })`
+ * 会立即作用于整棵树，而不是只影响创建时刻的快照。
  */
 declare class Logger {
-    private level;
-    private readonly name;
-    private consoleEnabled;
-    private readonly formatter;
-    private readonly callerInfoHelper;
-    private errorHandling;
+    private readonly name?;
+    private readonly parent?;
+    private levelOverride?;
+    private readonly consoleOverride;
+    private readonly formatOverride;
+    private readonly errorHandling;
     private readonly eventHandlers;
-    private readonly levelPriority;
-    constructor(options?: LoggerOptions, deps?: LoggerDependencies);
+    private readonly sinks;
+    private readonly callerInfoHelper;
+    constructor(options?: LoggerOptions, parent?: Logger);
     debug(...args: unknown[]): void;
     info(...args: unknown[]): void;
     warn(...args: unknown[]): void;
     error(...args: unknown[]): void;
+    /**
+     * 设置日志等级
+     * @remarks 非法值会被忽略（保留原等级）并输出一次警告，避免 `process.env.LOG_LEVEL`
+     * 这类拼写错误导致“线上一条日志都没有”。
+     */
     setLevel(level: LogLevel): void;
+    /** 获取当前生效的日志等级（含父级继承） */
     getLevel(): LogLevel;
+    /**
+     * 判断某个级别是否会被输出
+     * @remarks 热路径里用它先挡一层，连参数拼接都省掉：
+     * `if (log.isLevelEnabled('debug')) log.debug('...', hugeObj);`
+     */
+    isLevelEnabled(level: LogLevel): boolean;
+    /** 更新格式化选项（支持部分更新；显式传 `undefined` 表示恢复默认值/清除） */
     configureFormat(options: Partial<FormatOptions>): void;
+    private setFormatOption;
+    /** 更新错误处理（`onError: undefined` 表示本层不处理，也不继承父级） */
     configureErrorHandling(options: ErrorHandlingOptions): void;
+    /** 部分更新任意配置项 */
     updateConfig(options: LoggerOptions): void;
     on(type: LoggerEventType, handler: LoggerEventHandler): void;
     off(type: LoggerEventType, handler: LoggerEventHandler): void;
-    child(name: string, options?: Pick<LoggerOptions, 'level' | 'format' | 'errorHandling' | 'console'>): Logger;
+    /**
+     * 注册日志出口（上报、缓冲、脱敏……）
+     * @returns 取消注册的函数
+     * @remarks 父级注册的 sink 同时接收子 logger 的日志；sink 抛错不会影响其他 sink。
+     */
+    addSink(sink: LogSink): () => void;
+    /** 把一条日志渲染为纯文本（与 console 纯文本模式一致，供 sink 复用） */
+    formatEntry(entry: LogEntry): string;
+    /**
+     * 创建命名空间子 logger
+     * @remarks 只保存显式覆盖项；父级后续的等级/console/format 变更会实时生效。
+     */
+    child(name: string, options?: Pick<LoggerOptions, 'level' | 'format' | 'errorHandling' | 'console' | 'sinks'>): Logger;
+    private applyConsoleOptions;
+    private resolveLevel;
+    private resolveConsole;
+    private resolveFormatOption;
+    private resolveFormat;
+    private resolveOnError;
     private callOnError;
-    private shouldLog;
     private emitEvent;
-    private createLogEntry;
-    private writeToConsole;
     private log;
+    private writeToConsole;
+    /** 自定义 formatter 优先；抛错时回退默认格式并经 onError 上报 */
+    private runCustomFormatter;
+    private toFormatterSettings;
+    private deliverToSinks;
 }
 
 /**
@@ -227,16 +211,16 @@ declare class Logger {
  *
  * @remarks
  * 基于 chaeco/logger 剥离文件系统后的纯前端版本。
- * 支持多级别日志、浏览器彩色控制台输出（%c CSS）、事件钩子与子 Logger，零运行时依赖。
+ * 支持多级别日志、浏览器彩色控制台输出（%c CSS）、事件钩子、子 Logger 与 sink，零运行时依赖。
  *
  * @packageDocumentation
  */
 
 /**
  * 默认 Logger 实例（name: 'app'，level: 'info'）
- * 附带默认错误处理：开发环境下通过 console.warn 输出 logger 内部错误
+ * 附带默认错误处理：将 logger 内部错误（formatter / 事件监听器 / sink 抛错）输出到 console.warn
  */
 declare const logger: Logger;
 
 export { Logger, logger as default, logger };
-export type { ConsoleOptions, ErrorHandlingOptions, FormatOptions, LogEntry, LogLevel, LoggerDependencies, LoggerEvent, LoggerEventHandler, LoggerEventType, LoggerOptions };
+export type { ConsoleOptions, ErrorHandlingOptions, FormatOptions, LogEntry, LogLevel, LogMethod, LogSink, LoggerEvent, LoggerEventHandler, LoggerEventType, LoggerOptions };

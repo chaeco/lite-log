@@ -1,5 +1,8 @@
 import typescript from '@rollup/plugin-typescript';
+import terser from '@rollup/plugin-terser';
 import dts from 'rollup-plugin-dts';
+
+const tsPlugin = () => typescript({ tsconfig: './tsconfig.json' });
 
 const config = [
   // ESM — preserves original directory structure
@@ -11,8 +14,9 @@ const config = [
       preserveModules: true,
       preserveModulesRoot: 'src',
       entryFileNames: '[name].js',
+      sourcemap: true,
     },
-    plugins: [typescript({ tsconfig: './tsconfig.json' })],
+    plugins: [tsPlugin()],
   },
   // CJS — same structure, .cjs extension
   {
@@ -25,10 +29,11 @@ const config = [
       entryFileNames: '[name].cjs',
       chunkFileNames: '[name]-[hash].cjs',
       exports: 'named',
+      sourcemap: true,
     },
-    plugins: [typescript({ tsconfig: './tsconfig.json' })],
+    plugins: [tsPlugin()],
   },
-  // UMD — single bundle for CDN / script tag
+  // UMD — single bundle for CDN / script tag (minified)
   {
     input: 'src/index.ts',
     output: {
@@ -36,8 +41,15 @@ const config = [
       format: 'umd',
       name: 'LiteLog',
       exports: 'named',
+      sourcemap: true,
+      plugins: [
+        terser({
+          format: { comments: false },
+          compress: { passes: 2 },
+        }),
+      ],
     },
-    plugins: [typescript({ tsconfig: './tsconfig.json' })],
+    plugins: [tsPlugin()],
   },
   // Type declarations
   {

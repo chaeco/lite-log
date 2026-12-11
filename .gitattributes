@@ -1,0 +1,8 @@
+# 默认按文本处理，让 diff 可读
+* text=auto
+
+# 构建产物按字节存储：CI 会校验“提交的 dist == 重新构建的 dist”，
+# 不能让 Windows 的 autocrlf 在 checkout 时改写换行。
+# （放在后面：git 以最后一条匹配的规则为准）
+dist/** -text
+*.tgz -text

@@ -1,512 +1,554 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, MockInstance, vi } from 'vitest';
 import { Logger } from '../src/core/logger';
+import { LogEntry } from '../src/core/types';
 
-describe('Logger', () => {
-  beforeEach(() => {
-    vi.spyOn(console, 'log').mockImplementation(() => {});
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-  });
+let logSpy: MockInstance;
+let debugSpy: MockInstance;
+let warnSpy: MockInstance;
+let errorSpy: MockInstance;
 
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
+beforeEach(() => {
+  logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+  debugSpy = vi.spyOn(console, 'debug').mockImplementation(() => {});
+  warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+});
 
-  // ─── 构造函数默认值 ───────────────────────────────────────
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
+/** 取最近一次调用的第一个参数（纯文本模式下的整行输出） */
+function outputOf(spy: MockInstance): string {
+  const calls = spy.mock.calls;
+  expect(calls.length).toBeGreaterThan(0);
+  return String(calls[calls.length - 1][0]);
+}
+
+function argsOf(spy: MockInstance): unknown[] {
+  const calls = spy.mock.calls;
+  expect(calls.length).toBeGreaterThan(0);
+  return calls[calls.length - 1];
+}
+
+describe('defaults', () => {
   it('defaults level to info', () => {
     expect(new Logger().getLevel()).toBe('info');
   });
 
-  it('accepts level option', () => {
+  it('accepts a level option', () => {
     expect(new Logger({ level: 'debug' }).getLevel()).toBe('debug');
   });
 
-  it('accepts silent level', () => {
-    expect(new Logger({ level: 'silent' }).getLevel()).toBe('silent');
+  it('shows timestamp and name by default', () => {
+    const log = new Logger({ name: 'app', console: { timestamp: true } });
+    log.info('hello');
+    expect(outputOf(logSpy)).toMatch(/^\[\d{2}:\d{2}:\d{2}\.\d{3}] \[app] INFO {2}\(.*?\) hello$/);
   });
 
-  // ─── 等级过滤 ─────────────────────────────────────────────
-
-  describe('level filtering', () => {
-    it('suppresses logs below configured level', () => {
-      const log = new Logger({ level: 'warn' });
-      log.info('no');
-      log.debug('no');
-      expect(console.log).not.toHaveBeenCalled();
-    });
-
-    it('outputs at configured level', () => {
-      const log = new Logger({ level: 'warn' });
-      log.warn('yes');
-      expect(console.warn).toHaveBeenCalledOnce();
-    });
-
-    it('outputs above configured level', () => {
-      const log = new Logger({ level: 'warn' });
-      log.error('yes');
-      expect(console.error).toHaveBeenCalledOnce();
-    });
-
-    it('silent level suppresses all output', () => {
-      const log = new Logger({ level: 'silent' });
-      log.debug('x');
-      log.info('x');
-      log.warn('x');
-      log.error('x');
-      expect(console.log).not.toHaveBeenCalled();
-      expect(console.warn).not.toHaveBeenCalled();
-      expect(console.error).not.toHaveBeenCalled();
-    });
-
-    it('debug level allows all output', () => {
-      const log = new Logger({ level: 'debug' });
-      log.debug('d');
-      log.info('i');
-      log.warn('w');
-      log.error('e');
-      expect(console.log).toHaveBeenCalledTimes(2);
-      expect(console.warn).toHaveBeenCalledOnce();
-      expect(console.error).toHaveBeenCalledOnce();
-    });
+  it('disables %c colours outside a browser main thread', () => {
+    const log = new Logger();
+    log.info('hello');
+    expect(outputOf(logSpy)).not.toContain('%c');
   });
 
-  // ─── setLevel / getLevel ──────────────────────────────────
+  it('attaches caller info by default', () => {
+    const log = new Logger({ console: { colors: false, timestamp: false } });
+    log.info('where');
+    expect(outputOf(logSpy)).toContain('logger.test.ts');
+  });
+});
 
-  describe('setLevel / getLevel', () => {
-    it('updates level at runtime', () => {
-      const log = new Logger();
-      log.setLevel('error');
-      expect(log.getLevel()).toBe('error');
-      log.info('suppressed');
-      expect(console.log).not.toHaveBeenCalled();
-    });
-
-    it('allows upgrading back to a lower level', () => {
-      const log = new Logger({ level: 'error' });
-      log.setLevel('debug');
-      log.debug('visible');
-      expect(console.log).toHaveBeenCalledOnce();
-    });
+describe('level validation', () => {
+  it('ignores an invalid constructor level and warns', () => {
+    const log = new Logger({ level: 'verbose' as never });
+    expect(log.getLevel()).toBe('info');
+    expect(outputOf(warnSpy)).toContain('Unknown log level');
   });
 
-  // ─── console 路由 ─────────────────────────────────────────
+  it('ignores an invalid runtime level instead of silencing everything', () => {
+    const log = new Logger({ level: 'info', console: { colors: false } });
+    log.setLevel('trace' as never);
+    expect(log.getLevel()).toBe('info');
+    expect(outputOf(warnSpy)).toContain('Unknown log level');
 
-  describe('console routing', () => {
-    it('routes error() to console.error', () => {
-      const log = new Logger({ level: 'debug' });
-      log.error('x');
-      expect(console.error).toHaveBeenCalledOnce();
-    });
-
-    it('routes warn() to console.warn', () => {
-      const log = new Logger({ level: 'debug' });
-      log.warn('x');
-      expect(console.warn).toHaveBeenCalledOnce();
-    });
-
-    it('routes debug() and info() to console.log', () => {
-      const log = new Logger({ level: 'debug' });
-      log.debug('x');
-      log.info('x');
-      expect(console.log).toHaveBeenCalledTimes(2);
-    });
+    log.info('still visible');
+    expect(logSpy).toHaveBeenCalled();
   });
 
-  // ─── console 开关 ─────────────────────────────────────────
+  it('normalises level casing', () => {
+    const log = new Logger();
+    log.setLevel('SILENT' as never);
+    expect(log.getLevel()).toBe('silent');
+  });
+});
 
-  it('suppresses all console output when console.enabled is false', () => {
-    const log = new Logger({ level: 'debug', console: { enabled: false } });
+describe('level filtering', () => {
+  it('suppresses logs below the configured level', () => {
+    const log = new Logger({ level: 'warn' });
+    log.debug('no');
+    log.info('no');
+    expect(logSpy).not.toHaveBeenCalled();
+    expect(debugSpy).not.toHaveBeenCalled();
+  });
+
+  it('outputs at and above the configured level', () => {
+    const log = new Logger({ level: 'warn' });
+    log.warn('w');
+    log.error('e');
+    expect(warnSpy).toHaveBeenCalledOnce();
+    expect(errorSpy).toHaveBeenCalledOnce();
+  });
+
+  it('silent suppresses everything', () => {
+    const log = new Logger({ level: 'silent' });
     log.debug('x');
     log.info('x');
     log.warn('x');
     log.error('x');
-    expect(console.log).not.toHaveBeenCalled();
-    expect(console.warn).not.toHaveBeenCalled();
-    expect(console.error).not.toHaveBeenCalled();
+    expect(logSpy).not.toHaveBeenCalled();
+    expect(debugSpy).not.toHaveBeenCalled();
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 
-  // ─── 参数处理 ─────────────────────────────────────────────
+  it('exposes isLevelEnabled for hot paths', () => {
+    const log = new Logger({ level: 'warn' });
+    expect(log.isLevelEnabled('debug')).toBe(false);
+    expect(log.isLevelEnabled('warn')).toBe(true);
+    expect(log.isLevelEnabled('error')).toBe(true);
+    expect(log.isLevelEnabled('silent')).toBe(false);
+  });
 
-  describe('argument handling', () => {
-    it('handles no arguments', () => {
-      expect(() => new Logger({ level: 'debug' }).info()).not.toThrow();
+  it('routes debug() to console.debug', () => {
+    const log = new Logger({ level: 'debug' });
+    log.debug('trace me');
+    expect(debugSpy).toHaveBeenCalledOnce();
+    expect(logSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('argument handling', () => {
+  it('keeps extra arguments as data', () => {
+    const log = new Logger({
+      console: { colors: false, timestamp: false },
+      format: { includeStack: false },
+    });
+    log.info('numbers', 1, 'x');
+    expect(outputOf(logSpy)).toBe('INFO  numbers 1 x');
+  });
+
+  it('treats a non-string first argument as data', () => {
+    const log = new Logger({ console: { colors: false, timestamp: false } });
+    log.info({ key: 'val' });
+    log.info(undefined);
+    expect(outputOf(logSpy)).toContain('undefined');
+    expect(String(logSpy.mock.calls[0][0])).toContain('{"key":"val"}');
+  });
+
+  it('preserves Error objects as console arguments', () => {
+    const log = new Logger({ console: { colors: true } });
+    const err = new Error('boom');
+    log.error(err);
+
+    const args = argsOf(errorSpy);
+    expect(args[args.length - 1]).toBe(err);
+    expect(args).toContain('boom');
+  });
+
+  it('keeps additional args after an Error', () => {
+    const log = new Logger({ console: { colors: true } });
+    const err = new Error('boom');
+    const context = { requestId: 'r1' };
+    log.error(err, context);
+
+    const args = argsOf(errorSpy);
+    expect(args[args.length - 2]).toBe(err);
+    expect(args[args.length - 1]).toBe(context);
+  });
+
+  it('never treats % in a message as a console placeholder', () => {
+    const log = new Logger({ console: { colors: true, timestamp: false } });
+    const payload = { progress: 80 };
+    log.info('progress 80% %s', payload);
+
+    const args = argsOf(logSpy);
+    const format = String(args[0]);
+    const placeholders = (format.match(/%c/g) ?? []).length;
+
+    // 样式数与占位符数一致，消息/数据在样式之后原样传递
+    expect(args.slice(1, 1 + placeholders).every((style) => typeof style === 'string')).toBe(true);
+    expect(args[1 + placeholders]).toBe('progress 80% %s');
+    expect(args[2 + placeholders]).toBe(payload);
+  });
+});
+
+describe('console options', () => {
+  it('suppresses console output without affecting sinks', () => {
+    const sink = vi.fn();
+    const log = new Logger({ level: 'debug', console: { enabled: false }, sinks: [sink] });
+    log.info('only sink');
+    expect(logSpy).not.toHaveBeenCalled();
+    expect(sink).toHaveBeenCalledOnce();
+  });
+
+  it('can toggle colours and timestamps at runtime', () => {
+    const log = new Logger({ console: { colors: true, timestamp: true } });
+    log.info('colored');
+    expect(outputOf(logSpy)).toContain('%c');
+
+    log.updateConfig({ console: { colors: false, timestamp: false } });
+    log.info('plain');
+    expect(outputOf(logSpy)).not.toContain('%c');
+    expect(outputOf(logSpy)).not.toMatch(/^\[\d{2}:/);
+  });
+});
+
+describe('format configuration', () => {
+  it('omits stack info when includeStack is false', () => {
+    const log = new Logger({ console: { colors: false, timestamp: false } });
+    log.configureFormat({ includeStack: false });
+    log.info('x');
+    expect(outputOf(logSpy)).not.toMatch(/\.ts:\d+/);
+  });
+
+  it('omits the name when includeName is false', () => {
+    const log = new Logger({ name: 'app', console: { colors: false, timestamp: false } });
+    log.configureFormat({ includeName: false });
+    log.info('x');
+    expect(outputOf(logSpy)).not.toContain('[app]');
+  });
+
+  it('uses a custom formatter verbatim', () => {
+    const log = new Logger({ format: { formatter: (entry) => `CUSTOM ${entry.message}` } });
+    log.info('hi');
+    expect(argsOf(logSpy)).toEqual(['CUSTOM hi']);
+  });
+
+  it('reports formatter errors and falls back to the default format', () => {
+    const onError = vi.fn();
+    const log = new Logger({
+      console: { colors: false, timestamp: false },
+      errorHandling: { onError },
+      format: {
+        formatter: () => {
+          throw new Error('bad formatter');
+        },
+      },
     });
 
-    it('handles string only', () => {
-      const log = new Logger({ level: 'debug' });
-      log.info('hello');
-      expect(console.log).toHaveBeenCalledOnce();
+    log.info('fallback');
+    expect(onError).toHaveBeenCalledOnce();
+    expect(onError.mock.calls[0][1]).toBe('formatter');
+    expect(outputOf(logSpy)).toContain('fallback');
+  });
+
+  it('can clear a custom formatter at runtime', () => {
+    const log = new Logger({
+      console: { colors: false, timestamp: false },
+      format: { formatter: (entry) => `CUSTOM ${entry.message}` },
+    });
+    log.info('one');
+    expect(argsOf(logSpy)).toEqual(['CUSTOM one']);
+
+    log.configureFormat({ formatter: undefined });
+    log.info('two');
+    expect(String(argsOf(logSpy)[0])).toContain('INFO');
+  });
+
+  it('applies partial format updates without losing the rest', () => {
+    const log = new Logger({
+      name: 'app',
+      console: { colors: false, timestamp: false },
+      format: { formatter: (entry) => `CUSTOM ${entry.message}` },
+    });
+    log.configureFormat({ includeName: false });
+    log.info('still custom');
+    expect(argsOf(logSpy)).toEqual(['CUSTOM still custom']);
+  });
+});
+
+describe('sinks', () => {
+  it('receives structured entries', () => {
+    const entries: LogEntry[] = [];
+    const log = new Logger({ level: 'debug', sinks: [(entry) => entries.push(entry)] });
+    log.warn('careful', { a: 1 }, 2);
+
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ level: 'warn', message: 'careful' });
+    expect(entries[0].name).toBeUndefined();
+    expect(entries[0].data).toEqual([{ a: 1 }, 2]);
+    expect(typeof entries[0].timestamp).toBe('string');
+    expect(entries[0].file).toContain('logger.test.ts');
+  });
+
+  it('can be removed', () => {
+    const sink = vi.fn();
+    const log = new Logger();
+    const remove = log.addSink(sink);
+    log.info('one');
+    remove();
+    log.info('two');
+    expect(sink).toHaveBeenCalledOnce();
+  });
+
+  it('isolates throwing sinks', () => {
+    const onError = vi.fn();
+    const healthy = vi.fn();
+    const log = new Logger({
+      errorHandling: { onError },
+      sinks: [
+        () => {
+          throw new Error('sink down');
+        },
+        healthy,
+      ],
     });
 
-    it('handles string + data object', () => {
-      const log = new Logger({ level: 'debug' });
-      log.info('msg', { foo: 'bar' });
-      expect(console.log).toHaveBeenCalledOnce();
-    });
+    log.info('x');
+    expect(onError).toHaveBeenCalledOnce();
+    expect(onError.mock.calls[0][1]).toBe('sink');
+    expect(healthy).toHaveBeenCalledOnce();
+  });
 
-    it('handles string + multiple extra args', () => {
-      const log = new Logger({ level: 'debug' });
-      log.info('msg', 1, 2, 3);
-      expect(console.log).toHaveBeenCalledOnce();
-    });
+  it('delivers child logs to parent sinks', () => {
+    const parentSink = vi.fn();
+    const childSink = vi.fn();
+    const parent = new Logger({ sinks: [parentSink] });
+    const child = parent.child('db', { sinks: [childSink] });
 
-    it('handles Error as first argument', () => {
-      const log = new Logger({ level: 'debug' });
-      log.error(new Error('boom'));
-      expect(console.error).toHaveBeenCalledOnce();
-    });
+    parent.info('from parent');
+    child.info('from child');
 
-    it('handles plain object as first argument', () => {
-      const log = new Logger({ level: 'debug' });
-      log.info({ key: 'val' });
-      expect(console.log).toHaveBeenCalledOnce();
-    });
+    expect(parentSink).toHaveBeenCalledTimes(2);
+    expect(childSink).toHaveBeenCalledOnce();
+    expect(childSink.mock.calls[0][0].message).toBe('from child');
+  });
 
-    it('handles Error with single data argument', () => {
-      const log = new Logger({ level: 'debug' });
-      const err = new Error('test error');
-      log.error(err, { context: 'info' });
-      expect(console.error).toHaveBeenCalledOnce();
+  it('formats entries as plain text for sinks that need a string', () => {
+    const log = new Logger({ console: { colors: true, timestamp: false } });
+    const text = log.formatEntry({
+      level: 'info',
+      message: 'hello',
+      timestamp: new Date().toISOString(),
     });
+    expect(text).toBe('INFO  hello');
+  });
+});
 
-    it('handles Error with multiple arguments', () => {
-      const log = new Logger({ level: 'debug' });
-      const err = new Error('test error');
-      log.error(err, 'extra1', 'extra2');
-      expect(console.error).toHaveBeenCalledOnce();
+describe('child()', () => {
+  it('prefixes the parent name', () => {
+    const parent = new Logger({ name: 'app', console: { colors: false, timestamp: false } });
+    parent.child('http').info('test');
+    expect(outputOf(logSpy)).toContain('[app:http]');
+  });
+
+  it('uses the child name alone when the parent is unnamed', () => {
+    const parent = new Logger({ console: { colors: false, timestamp: false } });
+    parent.child('svc').info('test');
+    expect(outputOf(logSpy)).toContain('[svc]');
+  });
+
+  it('inherits level changes made after creation', () => {
+    const parent = new Logger({ level: 'info' });
+    const child = parent.child('c');
+
+    parent.setLevel('debug');
+    expect(child.getLevel()).toBe('debug');
+    expect(child.isLevelEnabled('debug')).toBe(true);
+  });
+
+  it('keeps an explicit child level independent from the parent', () => {
+    const parent = new Logger({ level: 'info' });
+    const child = parent.child('c', { level: 'error' });
+
+    parent.setLevel('debug');
+    expect(child.getLevel()).toBe('error');
+    expect(parent.getLevel()).toBe('debug');
+  });
+
+  it('inherits console changes made after creation', () => {
+    const parent = new Logger();
+    const child = parent.child('c');
+    child.info('before');
+    expect(logSpy).toHaveBeenCalledOnce();
+
+    parent.updateConfig({ console: { enabled: false } });
+    child.info('after');
+    expect(logSpy).toHaveBeenCalledOnce();
+  });
+
+  it('inherits format changes made after creation', () => {
+    const parent = new Logger({ name: 'app', console: { colors: false, timestamp: false } });
+    const child = parent.child('c');
+
+    parent.configureFormat({ includeName: false });
+    child.info('x');
+    expect(outputOf(logSpy)).not.toContain('[app:c]');
+  });
+
+  it('inherits error handling from the parent', () => {
+    const onError = vi.fn();
+    const parent = new Logger({ errorHandling: { onError } });
+    const child = parent.child('c');
+
+    child.on('levelChange', () => {
+      throw new Error('handler failed');
+    });
+    child.setLevel('warn');
+
+    expect(onError).toHaveBeenCalled();
+    expect(onError.mock.calls[0][1]).toBe('eventHandler');
+  });
+
+  it('allows the child to override error handling', () => {
+    const parentOnError = vi.fn();
+    const childOnError = vi.fn();
+    const parent = new Logger({ errorHandling: { onError: parentOnError } });
+    const child = parent.child('c', { errorHandling: { onError: childOnError } });
+
+    child.on('levelChange', () => {
+      throw new Error('handler failed');
+    });
+    child.setLevel('warn');
+
+    expect(parentOnError).not.toHaveBeenCalled();
+    expect(childOnError).toHaveBeenCalledOnce();
+  });
+
+  it('chains names for nested children', () => {
+    const root = new Logger({ name: 'app', console: { colors: false, timestamp: false } });
+    root.child('db').child('query').info('nested');
+    expect(outputOf(logSpy)).toContain('[app:db:query]');
+  });
+});
+
+describe('events', () => {
+  it('emits levelChange with old and new level', () => {
+    const log = new Logger();
+    const handler = vi.fn();
+    log.on('levelChange', handler);
+    log.setLevel('warn');
+
+    expect(handler).toHaveBeenCalledOnce();
+    expect(handler.mock.calls[0][0]).toMatchObject({
+      type: 'levelChange',
+      data: { oldLevel: 'info', newLevel: 'warn' },
     });
   });
 
-  // ─── Error 参数完整链路集成测试 ──────────────────────────
-
-  describe('Error argument integration', () => {
-    it('extracts Error message as log message in plain text mode', () => {
-      const log = new Logger({ level: 'debug', console: { colors: false } });
-      const err = new Error('connection timeout');
-      log.error(err);
-      const output = (console.error as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
-      expect(output).toContain('connection timeout');
-    });
-
-    it('Error with single data argument produces additionalData array', () => {
-      const log = new Logger({ level: 'debug', console: { colors: false } });
-      const err = new Error('test');
-      log.error(err, { ctx: 'db' });
-      const output = (console.error as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
-      // additionalData 应始终为数组，JSON 序列化后应为 [{"ctx":"db"}]
-      expect(output).toContain('"additionalData"');
-      expect(output).toContain('"ctx"');
-      expect(output).toContain('"db"');
-    });
-
-    it('Error with multiple extra arguments produces additionalData array', () => {
-      const log = new Logger({ level: 'debug', console: { colors: false } });
-      const err = new Error('test');
-      log.error(err, 'a', 'b', 'c');
-      const output = (console.error as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
-      // additionalData 应为 ["a","b","c"]
-      expect(output).toContain('"additionalData"');
-      expect(output).toContain('"a"');
-      expect(output).toContain('"b"');
-      expect(output).toContain('"c"');
-    });
-
-    it('Error object appears in color mode data arg', () => {
-      const log = new Logger({ level: 'debug', console: { colors: true } });
-      const err = new Error('color-mode-test');
-      log.error(err);
-      const callArgs = (console.error as ReturnType<typeof vi.fn>).mock.calls[0];
-      // 彩色模式下，最后一个参数应为 Error 对象本身
-      expect(callArgs[callArgs.length - 1]).toBe(err);
-    });
+  it('does not emit when the effective level is unchanged', () => {
+    const log = new Logger();
+    const handler = vi.fn();
+    log.on('levelChange', handler);
+    log.setLevel('info');
+    expect(handler).not.toHaveBeenCalled();
   });
 
-  // ─── 事件钩子 ─────────────────────────────────────────────
-
-  describe('event hooks', () => {
-    it('emits levelChange when setLevel is called', () => {
-      const log = new Logger();
-      const handler = vi.fn();
-      log.on('levelChange', handler);
-      log.setLevel('warn');
-      expect(handler).toHaveBeenCalledOnce();
-      const event = handler.mock.calls[0][0];
-      expect(event.type).toBe('levelChange');
-      expect(event.data).toEqual({ oldLevel: 'info', newLevel: 'warn' });
-    });
-
-    it('off() removes registered handler', () => {
-      const log = new Logger();
-      const handler = vi.fn();
-      log.on('levelChange', handler);
-      log.off('levelChange', handler);
-      log.setLevel('error');
-      expect(handler).not.toHaveBeenCalled();
-    });
-
-    it('off() is a no-op for unregistered handler', () => {
-      const log = new Logger();
-      expect(() => log.off('levelChange', vi.fn())).not.toThrow();
-    });
-
-    it('calls onError when event handler throws', () => {
-      const onError = vi.fn();
-      const log = new Logger({ errorHandling: { onError } });
-      log.on('levelChange', () => {
-        throw new Error('handler error');
-      });
-      log.setLevel('warn');
-      expect(onError).toHaveBeenCalledOnce();
-      expect(onError.mock.calls[0][0].message).toBe('handler error');
-      expect(onError.mock.calls[0][1]).toBe('eventHandler');
-    });
-
-    it('continues calling remaining handlers after one throws', () => {
-      const log = new Logger({ errorHandling: { onError: () => {} } });
-      const handler2 = vi.fn();
-      log.on('levelChange', () => {
-        throw new Error('x');
-      });
-      log.on('levelChange', handler2);
-      log.setLevel('warn');
-      expect(handler2).toHaveBeenCalledOnce();
-    });
+  it('ignores duplicate registrations', () => {
+    const log = new Logger();
+    const handler = vi.fn();
+    log.on('levelChange', handler);
+    log.on('levelChange', handler);
+    log.setLevel('warn');
+    expect(handler).toHaveBeenCalledOnce();
   });
 
-  // ─── 子 Logger ───────────────────────────────────────────
+  it('off() removes every registration of the handler', () => {
+    const log = new Logger();
+    const handler = vi.fn();
+    log.on('levelChange', handler);
+    log.on('levelChange', handler);
+    log.off('levelChange', handler);
+    log.setLevel('error');
+    expect(handler).not.toHaveBeenCalled();
+  });
 
-  describe('child()', () => {
-    it('prefixes child name with parent name', () => {
-      const parent = new Logger({ name: 'app', level: 'debug', console: { colors: false } });
-      const child = parent.child('http');
-      child.info('test');
-      const output = (console.log as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
-      expect(output).toContain('app:http');
+  it('is a no-op to remove an unknown handler', () => {
+    expect(() => new Logger().off('levelChange', vi.fn())).not.toThrow();
+  });
+
+  it('continues notifying handlers after one throws', () => {
+    const onError = vi.fn();
+    const healthy = vi.fn();
+    const log = new Logger({ errorHandling: { onError } });
+    log.on('levelChange', () => {
+      throw new Error('x');
     });
+    log.on('levelChange', healthy);
+    log.setLevel('warn');
 
-    it('uses child name alone when parent has no name', () => {
-      const parent = new Logger({ level: 'debug', console: { colors: false } });
-      const child = parent.child('svc');
-      child.info('test');
-      const output = (console.log as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
-      expect(output).toContain('svc');
-    });
+    expect(onError).toHaveBeenCalledOnce();
+    expect(healthy).toHaveBeenCalledOnce();
+  });
+});
 
-    it('inherits parent level by default', () => {
-      const parent = new Logger({ level: 'debug' });
-      expect(parent.child('c').getLevel()).toBe('debug');
-    });
+describe('updateConfig()', () => {
+  it('updates level and format together', () => {
+    const log = new Logger({ console: { colors: false, timestamp: false } });
+    log.updateConfig({ level: 'error', format: { includeName: false } });
 
-    it('allows overriding level in child', () => {
-      const parent = new Logger({ level: 'info' });
-      expect(parent.child('c', { level: 'debug' }).getLevel()).toBe('debug');
-    });
+    expect(log.getLevel()).toBe('error');
+    log.warn('hidden');
+    expect(logSpy).not.toHaveBeenCalled();
+  });
 
-    it('child does not alter parent level', () => {
-      const parent = new Logger({ level: 'info' });
-      parent.child('c', { level: 'debug' });
-      expect(parent.getLevel()).toBe('info');
-    });
+  it('adds sinks', () => {
+    const sink = vi.fn();
+    const log = new Logger();
+    log.updateConfig({ sinks: [sink] });
+    log.info('x');
+    expect(sink).toHaveBeenCalledOnce();
+  });
 
-    it('child inherits error handling from parent', () => {
-      const onError = vi.fn();
-      const parent = new Logger({ level: 'debug', errorHandling: { onError } });
-      const child = parent.child('sub', { level: 'debug' });
-      child.on('levelChange', () => {
-        throw new Error('test');
-      });
-      child.setLevel('info');
-      expect(onError).toHaveBeenCalled();
-    });
+  it('ignores an unknown name change', () => {
+    const log = new Logger({ name: 'app' });
+    log.updateConfig({ name: 'other' });
+    expect(() => log.info('x')).not.toThrow();
+  });
+});
 
-    it('child can override error handling', () => {
-      const onError1 = vi.fn();
-      const onError2 = vi.fn();
-      const parent = new Logger({ level: 'debug', errorHandling: { onError: onError1 } });
-      const child = parent.child('sub', { level: 'debug', errorHandling: { onError: onError2 } });
-      child.on('levelChange', () => {
-        throw new Error('test');
-      });
-      child.setLevel('info');
-      expect(onError1).not.toHaveBeenCalled();
-      expect(onError2).toHaveBeenCalled();
-    });
+describe('caller attribution', () => {
+  /** 当前行号（用于和日志输出的行号对比） */
+  function callerLine(): number {
+    const lines = new Error().stack?.split('\n') ?? [];
+    const match = (lines[2] ?? '').match(/:(\d+):\d+\)?$/);
+    return match ? Number(match[1]) : -1;
+  }
 
-    // ─── updateConfig ─────────────────────────────────────────
+  /** 上报的行号 */
+  function reportedLine(spy: MockInstance): number {
+    const match = outputOf(spy).match(/:(\d+)\)/);
+    return match ? Number(match[1]) : -1;
+  }
 
-    describe('updateConfig()', () => {
-      it('updates level', () => {
-        const log = new Logger();
-        log.updateConfig({ level: 'error' });
-        expect(log.getLevel()).toBe('error');
-      });
+  it('does not confuse user functions named like logger internals', () => {
+    const log = new Logger({ console: { colors: false, timestamp: false } });
 
-      it('disables console', () => {
-        const log = new Logger({ level: 'debug' });
-        log.updateConfig({ console: { enabled: false } });
-        log.info('x');
-        expect(console.log).not.toHaveBeenCalled();
-      });
+    function error() {
+      const expected = callerLine() + 1;
+      log.info('from a function named error');
+      return expected;
+    }
 
-      it('switching to no-color mode returns plain text', () => {
-        const log = new Logger({ level: 'debug', console: { colors: true } });
-        log.updateConfig({ console: { colors: false } });
-        log.info('plain');
-        const output = (console.log as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
-        expect(output).not.toContain('%c');
-      });
-    });
+    const expected = error();
+    expect(reportedLine(logSpy)).toBe(expected);
+  });
 
-    // ─── configureFormat ──────────────────────────────────────
+  it('reports the direct call site inside a wrapper', () => {
+    const log = new Logger({ console: { colors: false, timestamp: false } });
 
-    describe('configureFormat()', () => {
-      it('disables stack info at runtime', () => {
-        const log = new Logger({ level: 'debug', console: { colors: false } });
-        log.configureFormat({ includeStack: false });
-        log.info('x');
-        const output = (console.log as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
-        expect(output).not.toMatch(/\(.+:\d+\)/);
-      });
+    function wrapper() {
+      const expected = callerLine() + 1;
+      log.warn('wrapped');
+      return expected;
+    }
 
-      it('enables inclusion of logger name', () => {
-        const log = new Logger({ level: 'debug', name: 'test', console: { colors: false } });
-        log.configureFormat({ includeName: true });
-        log.info('msg');
-        const output = (console.log as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
-        expect(output).toContain('[test]');
-      });
+    function callWrapper() {
+      return wrapper();
+    }
 
-      it('disables inclusion of logger name', () => {
-        const log = new Logger({ level: 'debug', name: 'test', console: { colors: false } });
-        log.configureFormat({ includeName: false });
-        log.info('msg');
-        const output = (console.log as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
-        expect(output).not.toContain('[test]');
-      });
-
-      it('changes timestamp format', () => {
-        const log = new Logger({ level: 'debug', console: { colors: false } });
-        log.configureFormat({ timestampFormat: 'iso' });
-        log.info('msg');
-        const output = (console.log as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
-        expect(output).toMatch(/\d{4}-\d{2}-\d{2}T/);
-      });
-    });
-
-    // ─── configureErrorHandling ───────────────────────────────
-
-    describe('configureErrorHandling()', () => {
-      it('sets onError callback', () => {
-        const onError = vi.fn();
-        const log = new Logger({});
-        log.configureErrorHandling({ onError });
-        log.on('levelChange', () => {
-          throw new Error('test');
-        });
-        log.setLevel('warn');
-        expect(onError).toHaveBeenCalled();
-      });
-
-      it('replaces existing onError callback', () => {
-        const onError1 = vi.fn();
-        const onError2 = vi.fn();
-        const log = new Logger({ errorHandling: { onError: onError1 } });
-        log.configureErrorHandling({ onError: onError2 });
-        log.on('levelChange', () => {
-          throw new Error('test');
-        });
-        log.setLevel('warn');
-        expect(onError1).not.toHaveBeenCalled();
-        expect(onError2).toHaveBeenCalled();
-      });
-    });
-
-    // ─── 自定义 formatter ─────────────────────────────────────
-
-    describe('custom formatter', () => {
-      it('uses custom formatter output', () => {
-        const log = new Logger({
-          level: 'debug',
-          format: { formatter: (entry) => `>>>${entry.level}:${entry.message}<<<` },
-        });
-        log.info('hi');
-        expect(console.log).toHaveBeenCalledWith('>>>info:hi<<<');
-      });
-
-      it('falls through to default format and calls onError when formatter throws', () => {
-        const onError = vi.fn();
-        const log = new Logger({
-          level: 'debug',
-          console: { colors: false },
-          format: {
-            formatter: () => {
-              throw new Error('boom');
-            },
-          },
-          errorHandling: { onError },
-        });
-        expect(() => log.info('fallback')).not.toThrow();
-        expect(onError).toHaveBeenCalledOnce();
-        expect(onError.mock.calls[0][0].message).toBe('boom');
-        expect(onError.mock.calls[0][1]).toBe('formatter');
-        // still produces output via fallback
-        expect(console.log).toHaveBeenCalledOnce();
-        const out = (console.log as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
-        expect(out).toContain('fallback');
-      });
-    });
-
-    // ─── Logger with all options ───────────────────────────────────
-
-    describe('Logger with comprehensive options', () => {
-      it('handles logger with all options configured', () => {
-        const onError = vi.fn();
-        const formatter = vi.fn((entry) => `CUSTOM[${entry.level}]: ${entry.message}`);
-        const log = new Logger({
-          name: 'comprehensive',
-          level: 'debug',
-          console: { enabled: true, colors: true, timestamp: true },
-          format: {
-            timestampFormat: 'datetime',
-            formatter,
-            includeStack: true,
-            includeName: true,
-          },
-          errorHandling: { onError },
-        });
-        log.debug('test');
-        expect(formatter).toHaveBeenCalled();
-        expect(console.log).toHaveBeenCalledOnce();
-      });
-
-      it('handles nested child loggers with inherited settings', () => {
-        const parent = new Logger({
-          name: 'root',
-          level: 'debug',
-          console: { colors: false },
-        });
-        const child = parent.child('level1');
-        const grandchild = child.child('level2');
-        grandchild.info('nested');
-        const output = (console.log as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
-        expect(output).toContain('root:level1:level2');
-      });
-
-      it('sibling child loggers are independent', () => {
-        const parent = new Logger({
-          level: 'info',
-          console: { colors: false },
-        });
-        const child1 = parent.child('a', { level: 'debug' });
-        const child2 = parent.child('b', { level: 'error' });
-
-        child1.debug('visible');
-        expect(console.log).toHaveBeenCalledTimes(1);
-
-        child2.debug('invisible');
-        expect(console.log).toHaveBeenCalledTimes(1); // still 1, not called again
-      });
-    });
+    const expected = callWrapper();
+    expect(reportedLine(warnSpy)).toBe(expected);
   });
 });

@@ -15,17 +15,28 @@ Derived from [@chaeco/logger](https://github.com/chaeco/logger) with the filesys
 ## Features
 
 - **Log levels**: `debug` / `info` / `warn` / `error` / `silent` — adjustable at runtime
-- **Browser colour output**: Uses native `%c` CSS syntax to colourise each level — no ANSI codes, no chalk
-- **Caller location tracking**: Parses the Error call stack (LRU-cached) to display the source file and line number
-- **Child loggers**: `logger.child('name')` creates a namespaced child that inherits parent config
+- **Browser colour output**: native `%c` CSS syntax — automatically falls back to plain text outside a browser main thread (Node, Workers, SSR)
+- **Caller location tracking**: deterministic frame skipping (no method-name guessing), bounded parsing and a V8 `stackTraceLimit` fast path
+- **Child loggers**: `logger.child('name')` creates a namespaced child that **inherits live** — changing the parent level or console config affects the whole tree
 - **Event hooks**: `on` / `off` listeners for internal events such as `levelChange`
-- **Custom formatter**: `format.formatter` receives a full `LogEntry` for complete control over output
-- **Multiple build outputs**: ESM / CJS / UMD with bundled `.d.ts` declarations — zero runtime dependencies
+- **Sinks**: `addSink()` receives structured `LogEntry` objects for shipping, buffering or redaction — independent of the console
+- **Custom formatter**: `format.formatter` receives a full `LogEntry`; clear it at runtime with `formatter: undefined`
+- **Local timestamps by default**: `timeZone: 'local'`, with `'utc'` available for machine-readable logs
+- **Multiple build outputs**: ESM / CJS / UMD (minified) with bundled `.d.ts` + `.d.cts` declarations — zero runtime dependencies
 
 ## Installation
 
 ```bash
 npm install @chaeco/lite-log
+```
+
+CDN / script tag (UMD build, global `LiteLog`):
+
+```html
+<script src="https://unpkg.com/@chaeco/lite-log/dist/index.umd.js"></script>
+<script>
+  LiteLog.logger.info('hello');
+</script>
 ```
 
 ## Quick Start
@@ -38,8 +49,14 @@ logger.debug('Fetched user', { userId: 123 });
 logger.warn('Slow response detected');
 logger.error('Request failed', new Error('timeout'));
 
-// Pass an Error directly — message is extracted automatically
+// Pass an Error directly — message is extracted automatically, stack is preserved
 logger.error(new Error('unexpected state'));
+```
+
+Output (browser, colour mode):
+
+```
+[11:04:05.678] [app] INFO  (src/App.tsx:12) App started
 ```
 
 ## Create a Standalone Logger
@@ -58,16 +75,50 @@ log.info('Payment request', { amount: 100 });
 
 ## Child Logger
 
-```ts
-// Inherits level, console, and format from parent
-const httpLog = log.child('http');
-httpLog.debug('GET /api/user 200');
-// Output prefix: payment:http
+Children **do not copy** the parent config — they resolve it at call time, so later changes on the parent apply to the whole tree:
 
-// Override level, format, or console for the child only
-const verboseLog = log.child('debug', { level: 'debug' });
+```ts
+const log = new Logger({ name: 'app', level: 'info' });
+const httpLog = log.child('http');
+
+log.setLevel('debug'); // httpLog is now debug too
+log.updateConfig({ console: { enabled: false } }); // silences httpLog as well
+
+// Explicit overrides are pinned to that child and survive parent changes
+const verbose = log.child('verbose', { level: 'debug' });
 const silentChild = log.child('silent', { console: { enabled: false } });
 ```
+
+Prefixes chain: `app:http:request`.
+
+## Hot Paths
+
+```ts
+if (log.isLevelEnabled('debug')) {
+  log.debug('expensive payload', buildPayload());
+}
+```
+
+Disabled levels cost ~0.1 µs: the arguments are never touched.
+
+## Sinks
+
+Sinks are the way to get logs out of the library (HTTP batching, ring buffer, PII scrubbing…). They receive the same structured entry regardless of whether the console is enabled:
+
+```ts
+const remove = log.addSink((entry) => {
+  transport.enqueue({ ...entry, data: scrub(entry.data) });
+});
+
+// entry.data is always an array of the extra arguments
+log.info('charged', { orderId }); // data: [{ orderId }]
+
+remove(); // unregister
+```
+
+All sinks receive the same `entry` object — clone it before mutating if sinks are owned by different modules.
+
+A throwing sink is reported through `errorHandling.onError` (context `'sink'`) and never blocks the other sinks. Parent sinks receive child logs.
 
 ## Custom Formatter
 
@@ -81,9 +132,12 @@ const log = new Logger({
       `[${entry.level.toUpperCase()}] ${entry.name} — ${entry.message}`,
   },
 });
+
+// Back to the built-in format at runtime
+log.configureFormat({ formatter: undefined });
 ```
 
-When `format.formatter` is provided, it **replaces the entire default output**. The function receives a `LogEntry` (see [LogEntry interface](#logentry-interface)) and must return a plain string.
+When `format.formatter` is provided it **replaces the console output**. If it throws, the error is reported via `onError` (`context: 'formatter'`) and the default format is used so the log is not lost.
 
 ## Event Listeners
 
@@ -95,105 +149,106 @@ const handler = (event) => {
 log.on('levelChange', handler);
 log.setLevel('warn');
 
-// Remove the listener when no longer needed
+// Removes every registration of this handler
 log.off('levelChange', handler);
 ```
 
 ## Runtime Config Updates
 
 ```ts
-// Update any combination of options at runtime
 log.updateConfig({
   level: 'error',
   console: { colors: false },
 });
 
-// Update format options only
 log.configureFormat({
   timestampFormat: 'datetime',
+  timeZone: 'utc',
   includeStack: false,
 });
+
+log.configureErrorHandling({ onError: (error, context) => report(error, context) });
 ```
 
 ## LogEntry Interface
 
-The `LogEntry` object is passed to `format.formatter` and emitted in log events:
-
 ```ts
 interface LogEntry {
-  level: LogLevel; // 'debug' | 'info' | 'warn' | 'error' | 'silent'
+  level: LogMethod; // 'debug' | 'info' | 'warn' | 'error'
   message: string; // Log message string
-  timestamp: string; // ISO 8601 timestamp
+  timestamp: string; // ISO 8601 timestamp (UTC — formatting is timezone-aware)
   name?: string; // Logger name
-  file?: string; // Caller file path (URL pathname in browser)
+  file?: string; // Caller file path (URL pathname in browsers)
   line?: number; // Caller line number
-  data?: unknown; // Extra data: second argument when first is a string;
-  // the Error object itself when only an Error is passed;
-  // { error, additionalData: unknown[] } when an Error is followed by extra args
+  data?: unknown[]; // Extra arguments — see below
 }
 ```
 
+`data` is always the array of arguments that followed the message (or the whole
+argument list when the first argument is not a string):
+
+| Call                    | `data`       |
+| ----------------------- | ------------ |
+| `log.info('msg')`       | `undefined`  |
+| `log.info('msg', a, b)` | `[a, b]`     |
+| `log.error(err)`        | `[err]`      |
+| `log.error(err, ctx)`   | `[err, ctx]` |
+| `log.info({ a: 1 })`    | `[{ a: 1 }]` |
+
 ## LoggerOptions Reference
 
-| Option                   | Type                                      | Default  | Description                                                                                                                                          |
-| ------------------------ | ----------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`                   | `string`                                  | —        | Logger name shown in output                                                                                                                          |
-| `level`                  | `LogLevel`                                | `'info'` | Minimum log level                                                                                                                                    |
-| `console.enabled`        | `boolean`                                 | `true`   | Whether to write to the browser console                                                                                                              |
-| `console.colors`         | `boolean`                                 | `true`   | Enable `%c` CSS colour output                                                                                                                        |
-| `console.timestamp`      | `boolean`                                 | `true`   | Show timestamp prefix                                                                                                                                |
-| `format.timestampFormat` | `'iso' \| 'time' \| 'datetime'`           | `'time'` | Timestamp format (`'time'` → `HH:mm:ss.mmm`)                                                                                                         |
-| `format.formatter`       | `(entry: LogEntry) => string`             | —        | Custom format function; replaces default output                                                                                                      |
-| `format.includeStack`    | `boolean`                                 | `true`   | Append caller file and line number (caller info is only computed when true)                                                                          |
-| `format.includeName`     | `boolean`                                 | `true`   | Append logger name                                                                                                                                   |
-| `format.enabled`         | `boolean`                                 | —        | **Deprecated** — providing `formatter` is sufficient                                                                                                 |
-| `errorHandling.onError`  | `(error: Error, context: string) => void` | —        | Called when an internal error occurs: `format.formatter` throws, or an event listener throws. `context` is either `'formatter'` or `'eventHandler'`. |
+| Option                   | Type                                      | Default         | Description                                                                                     |
+| ------------------------ | ----------------------------------------- | --------------- | ----------------------------------------------------------------------------------------------- |
+| `name`                   | `string`                                  | —               | Logger name shown in output (construction only)                                                 |
+| `level`                  | `LogLevel`                                | `'info'`        | Minimum log level (invalid values warn and keep the current level)                              |
+| `console.enabled`        | `boolean`                                 | `true`          | Whether to write to the console                                                                 |
+| `console.colors`         | `boolean`                                 | browser: `true` | Enable `%c` CSS colour output; Node/Worker default is `false`                                   |
+| `console.timestamp`      | `boolean`                                 | `true`          | Show timestamp prefix                                                                           |
+| `format.timestampFormat` | `'iso' \| 'time' \| 'datetime'`           | `'time'`        | Timestamp format (`'time'` → `HH:mm:ss.mmm`)                                                    |
+| `format.timeZone`        | `'local' \| 'utc'`                        | `'local'`       | Timezone for `time` / `datetime`; `'iso'` is always UTC                                         |
+| `format.formatter`       | `(entry: LogEntry) => string`             | —               | Custom format function; replaces default output (`undefined` clears it)                         |
+| `format.includeStack`    | `boolean`                                 | `true`          | Append caller file and line number (caller info is only computed when true)                     |
+| `format.includeName`     | `boolean`                                 | `true`          | Append logger name                                                                              |
+| `format.enabled`         | `boolean`                                 | —               | **Deprecated** — providing `formatter` is sufficient                                            |
+| `sinks`                  | `LogSink[]`                               | —               | Structured log outlets, independent of the console                                              |
+| `errorHandling.onError`  | `(error: Error, context: string) => void` | —               | Internal errors: `formatter`, `eventHandler` or `sink` throws; `undefined` disables inheritance |
 
 ## Logger API
 
-| Method                   | Signature                                                                           | Description                         |
-| ------------------------ | ----------------------------------------------------------------------------------- | ----------------------------------- |
-| `debug`                  | `(...args: unknown[]) => void`                                                      | Log at debug level                  |
-| `info`                   | `(...args: unknown[]) => void`                                                      | Log at info level                   |
-| `warn`                   | `(...args: unknown[]) => void`                                                      | Log at warn level                   |
-| `error`                  | `(...args: unknown[]) => void`                                                      | Log at error level                  |
-| `setLevel`               | `(level: LogLevel) => void`                                                         | Change the active log level         |
-| `getLevel`               | `() => LogLevel`                                                                    | Return the current log level        |
-| `child`                  | `(name: string, options?: { level?, format?, errorHandling?, console? }) => Logger` | Create a namespaced child logger    |
-| `on`                     | `(type, handler) => void`                                                           | Register an event listener          |
-| `off`                    | `(type, handler) => void`                                                           | Remove an event listener            |
-| `updateConfig`           | `(options: LoggerOptions) => void`                                                  | Partial update of any config option |
-| `configureFormat`        | `(options: Partial<FormatOptions>) => void`                                         | Update format options only          |
-| `configureErrorHandling` | `(options: ErrorHandlingOptions) => void`                                           | Update error handling only          |
+| Method                   | Signature                                                                                   | Description                                        |
+| ------------------------ | ------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `debug`                  | `(...args: unknown[]) => void`                                                              | Log at debug level (`console.debug`)               |
+| `info`                   | `(...args: unknown[]) => void`                                                              | Log at info level                                  |
+| `warn`                   | `(...args: unknown[]) => void`                                                              | Log at warn level                                  |
+| `error`                  | `(...args: unknown[]) => void`                                                              | Log at error level                                 |
+| `isLevelEnabled`         | `(level: LogLevel) => boolean`                                                              | Cheap hot-path guard                               |
+| `setLevel`               | `(level: LogLevel) => void`                                                                 | Change the active log level                        |
+| `getLevel`               | `() => LogLevel`                                                                            | Return the effective level                         |
+| `child`                  | `(name: string, options?: { level?, format?, errorHandling?, console?, sinks? }) => Logger` | Create a namespaced child logger (live-inheriting) |
+| `on` / `off`             | `(type, handler) => void`                                                                   | Register / remove event listeners                  |
+| `addSink`                | `(sink: LogSink) => () => void`                                                             | Register a log outlet                              |
+| `formatEntry`            | `(entry: LogEntry) => string`                                                               | Render an entry as plain text                      |
+| `updateConfig`           | `(options: LoggerOptions) => void`                                                          | Partial update of any config option                |
+| `configureFormat`        | `(options: Partial<FormatOptions>) => void`                                                 | Update format options only                         |
+| `configureErrorHandling` | `(options: ErrorHandlingOptions) => void`                                                   | Update error handling only                         |
 
-### Dependency Injection
+## Performance Notes
 
-The Logger constructor accepts an optional second parameter for dependency injection:
-
-```ts
-import { Logger, LoggerDependencies } from '@chaeco/lite-log';
-import { CallerInfoHelper } from '@chaeco/lite-log';
-
-const deps: LoggerDependencies = {
-  callerInfoHelper: new CallerInfoHelper(100), // custom cache size
-};
-
-const log = new Logger({ name: 'app' }, deps);
-```
-
-| Dependency         | Type               | Default                  | Description                  |
-| ------------------ | ------------------ | ------------------------ | ---------------------------- |
-| `callerInfoHelper` | `CallerInfoHelper` | `new CallerInfoHelper()` | Call stack parser with cache |
-| `formatter`        | `LogFormatter`     | `new LogFormatter(…)`    | Log entry formatter          |
+- **Caller info is the expensive part.** With `includeStack: true` every log captures a stack (~10 µs on a laptop, more on low-end mobile). It is worth it in development; set `includeStack: false` (or `level: 'warn'`) in production.
+- Logs below the configured level cost ~0.1 µs — nothing is formatted or serialised.
+- On V8, `Error.stackTraceLimit` is temporarily lowered while capturing (restored immediately, never raised above a value you configured).
+- Plain-text mode serialises `data` eagerly; colour mode hands objects to the console untouched.
 
 ## Build
 
 ```bash
-npm run build          # generate dist/
+npm run build          # generate dist/ (ESM + CJS + UMD + d.ts + d.cts)
 npm run build:watch    # watch mode
-npm run typecheck      # type check only
+npm run typecheck      # type check src and tests
 npm run test           # run tests
 npm run test:coverage  # run tests with coverage report
+npm run lint           # eslint
+npm run verify:pack    # publint — validate package exports
 ```
 
 ## Project Structure
@@ -205,9 +260,14 @@ src/
 │   ├── logger.ts         # Logger class
 │   └── types.ts          # All exported type definitions
 └── utils/
-    ├── caller-info.ts    # Error stack parser with LRU cache
+    ├── caller-info.ts    # Error stack parser with a bounded LRU cache
     ├── color-utils.ts    # Browser %c CSS colour constants
-    └── formatter.ts      # LogFormatter — builds console args or plain text
+    └── formatter.ts      # Stateless formatters — console args or plain text
+tests/
+├── docs.test.ts          # Docs contract: public API, README parity, demo JSON
+└── …                     # Behaviour tests per module
+scripts/
+└── finalize-dist.mjs     # Emits index.d.cts and reports bundle sizes
 ```
 
 ## AI Tool Usage
@@ -217,8 +277,9 @@ When an AI coding assistant generates code that uses lite-log, follow these best
 - **One logger per module** — use `log.child('module-name')` instead of a single global instance
 - **Production level** — set `level` to `'error'` (or `'warn'` at most) in production builds
 - **Pass Error objects directly** — `log.error(err)` preserves the stack; never pass only `.message`
+- **Guard hot paths** — `if (log.isLevelEnabled('debug')) …`
 - **Custom formatter returns a string** — never call `console.log` inside a formatter function
 - **Prefer `updateConfig()`** over recreating `new Logger()` when only one option changes
-- **Event listeners clean-up** — always call `log.off()` when a listener is no longer needed
+- **Event listeners and sinks clean-up** — always call `off()` / the `addSink()` remover when no longer needed
 
 See the [Quick Start](#quick-start) and [LoggerOptions Reference](#loggeroptions-reference) for the full API.

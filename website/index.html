@@ -3,10 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="alternate" hreflang="zh-CN" href="./index.html" />
+    <link rel="alternate" hreflang="en" href="./index.en.html" />
+    <script src="lang.js"></script>
     <title>Lite Log — 轻量前端日志库</title>
     <meta
       name="description"
-      content="Lite Log：零运行时依赖的轻量前端日志库。浏览器原生 %c 彩色输出、调用位置追踪、子 logger 与事件钩子，由 @chaeco/logger 精简而来。"
+      content="Lite Log：零运行时依赖的轻量前端日志库。浏览器原生 %c 彩色输出、调用位置追踪、实时继承的子 logger、事件钩子与 sink 日志出口，由 @chaeco/logger 精简而来。"
     />
     <link
       rel="icon"
@@ -42,6 +45,7 @@
           <a href="#install">安装</a>
         </nav>
         <a class="btn btn--solid nav__cta" href="#install">开始使用</a>
+        <a class="nav__lang" href="./index.en.html?lang=en" hreflang="en" lang="en">EN</a>
       </div>
     </header>
 
@@ -57,7 +61,8 @@
             </h1>
             <p class="hero__lead reveal">
               由 <code>@chaeco/logger</code> 去掉文件系统层精简而来——浏览器原生
-              <code>%c</code> 彩色输出、调用位置追踪、子 logger、事件钩子，全 TypeScript。
+              <code>%c</code> 彩色输出、调用位置追踪、实时继承的子 logger、事件钩子与
+              <code>sink</code> 日志出口，全 TypeScript。
             </p>
             <div class="hero__actions reveal">
               <a class="btn btn--solid" href="#install">npm install @chaeco/lite-log</a>
@@ -77,9 +82,9 @@
               <div class="terminal__output" id="terminalOutput">
                 <div class="terminal__row"><span class="tok-comment">-- console 输出</span></div>
                 <div class="terminal__row tok-sql" id="termSql"></div>
-                <div class="terminal__row"><span class="tok-comment">-- 颜色（%c CSS）</span></div>
+                <div class="terminal__row"><span class="tok-comment">-- 说明</span></div>
                 <div class="terminal__row tok-param" id="termParams"></div>
-                <div class="terminal__row"><span class="tok-comment">-- 结果</span></div>
+                <div class="terminal__row"><span class="tok-comment">-- 通道</span></div>
                 <div class="terminal__row terminal__result" id="termResult"></div>
               </div>
               <div class="terminal__caret" id="terminalCaret" aria-hidden="true">█</div>
@@ -95,22 +100,22 @@
       <script type="application/json" id="terminalSteps">
         [
           {
-            "code": "import logger from '@chaeco/lite-log';\nlogger.info('App started');\nlogger.warn('Slow response detected');",
-            "sql": "[12:00:00.123] app INFO  App started",
-            "params": "%c color: #22d3ee（info 级别）",
-            "result": "console.info · 时间戳前缀"
+            "code": "import logger from '@chaeco/lite-log';\n\nlogger.info('App started');",
+            "sql": "[14:02:11.482] app INFO  (src/main.ts:12) App started",
+            "params": "本地时间 · 调用位置 · info 青色",
+            "result": "console.log · 默认实例"
           },
           {
-            "code": "const httpLog = log.child('http');\nhttpLog.debug('GET /api/user 200');",
-            "sql": "[12:00:01.000] payment:http DEBUG  GET /api/user 200",
-            "params": "继承父配置 · 命名空间前缀",
+            "code": "const log = new Logger({ name: 'payment' });\n\nconst httpLog = log.child('http');\nlog.setLevel('debug');        // 子级实时跟随\nhttpLog.debug('GET /api/user 200');",
+            "sql": "[14:02:12.100] payment:http DEBUG (src/api.ts:8) GET /api/user 200",
+            "params": "父级改等级 · 命名空间实时继承",
             "result": "child logger"
           },
           {
-            "code": "logger.error('Request failed', new Error('timeout'));",
-            "sql": "[12:00:02.300] app ERROR  Request failed",
-            "params": "Error 对象自动提取 message",
-            "result": "data: { error: Error }"
+            "code": "logger.addSink((entry) => report(entry));\n\nlogger.error('Request failed', new Error('timeout'));",
+            "sql": "[14:02:13.300] app ERROR (src/api.ts:21) Request failed [Error: timeout]",
+            "params": "data: [err] —— 始终是额外参数数组",
+            "result": "console + sink 双通道"
           }
         ]
       </script>
@@ -124,7 +129,7 @@
           </div>
           <div class="fact">
             <span class="fact__value" data-count="5">5</span>
-            <span class="fact__label">日志级别</span>
+            <span class="fact__label">等级（含 silent）</span>
           </div>
           <div class="fact">
             <span class="fact__value fact__value--mono">%c</span>
@@ -144,35 +149,75 @@
           <h2 class="section__title">浏览器日志，就该这么轻。</h2>
           <p class="section__sub">不需要文件系统、不需要 chalk——浏览器原生能力解决一切。</p>
         </div>
-        <div class="why__grid">
+        <div class="why__grid" id="features">
           <article class="card reveal">
             <div class="card__icon" aria-hidden="true">%</div>
             <h3 class="card__title">原生彩色输出</h3>
             <p class="card__body">
-              用浏览器原生 <code>%c</code> CSS 语法给每个级别上色——无 ANSI 码、无 chalk。
+              用浏览器原生 <code>%c</code> CSS 语法给每个级别上色——无 ANSI 码、无 chalk；Node /
+              Worker 自动降级为纯文本。
             </p>
             <pre
               class="card__code"
             ><code>console.log(<span class="tok-str">'%c...'</span>, <span class="tok-str">'color: #22d3ee'</span>)
-<span class="tok-comment">// info → 青色 · warn → 琥珀 · error → 红</span></code></pre>
+<span class="tok-comment">// info → 青 · warn → 琥珀 · error → 红</span></code></pre>
           </article>
           <article class="card reveal">
             <div class="card__icon" aria-hidden="true">?</div>
             <h3 class="card__title">调用位置追踪</h3>
-            <p class="card__body">解析 Error 调用栈（LRU 缓存），显示源文件与行号。</p>
+            <p class="card__body">
+              按固定帧数跳过内部帧（不猜方法名），只解析目标帧附近并带 LRU 缓存；生产可一键关闭。
+            </p>
             <pre class="card__code"><code><span class="tok-comment">// 输出中自动带上调用位置</span>
 logger.info(<span class="tok-str">'Fetched user'</span>, { userId: <span class="tok-num">123</span> })
 <span class="tok-comment">// → utils/user.ts:42</span></code></pre>
           </article>
           <article class="card reveal">
+            <div class="card__icon" aria-hidden="true">↗</div>
+            <h3 class="card__title">Sink 日志出口</h3>
+            <p class="card__body">
+              <code>addSink()</code> 拿到结构化
+              <code>LogEntry</code>，上报、缓冲、脱敏与控制台输出互不影响。
+            </p>
+            <pre class="card__code"><code>logger.addSink(entry =&gt;
+  transport.enqueue(entry))
+
+<span class="tok-comment">// entry.data 是额外参数数组</span></code></pre>
+          </article>
+          <article class="card reveal">
+            <div class="card__icon" aria-hidden="true">⇄</div>
+            <h3 class="card__title">子 logger 实时继承</h3>
+            <p class="card__body">
+              <code>child()</code> 只存覆盖项：父级改等级、关控制台，整个子树立即生效。
+            </p>
+            <pre
+              class="card__code"
+            ><code><span class="tok-var">const</span> http = log.child(<span class="tok-str">'http'</span>)
+
+log.setLevel(<span class="tok-str">'debug'</span>)   <span class="tok-comment">// http 也变 debug</span></code></pre>
+          </article>
+          <article class="card reveal">
             <div class="card__icon" aria-hidden="true">!</div>
             <h3 class="card__title">自定义 formatter</h3>
             <p class="card__body">
-              <code>format.formatter</code> 接收完整 <code>LogEntry</code>，完全掌控输出。
+              <code>format.formatter</code> 接收完整 <code>LogEntry</code>；运行时传
+              <code>undefined</code> 即可摘掉。
             </p>
             <pre class="card__code"><code>format: {
   formatter: (entry) =&gt;
     <span class="tok-str">`[${entry.level.toUpperCase()}] ${entry.message}`</span>,
+}</code></pre>
+          </article>
+          <article class="card reveal">
+            <div class="card__icon" aria-hidden="true">»</div>
+            <h3 class="card__title">热路径判级</h3>
+            <p class="card__body">
+              <code>isLevelEnabled()</code> 先挡一层，被过滤的日志约 0.05 µs——参数根本不会被处理。
+            </p>
+            <pre
+              class="card__code"
+            ><code><span class="tok-var">if</span> (log.isLevelEnabled(<span class="tok-str">'debug'</span>)) {
+  log.debug(<span class="tok-str">'expensive'</span>, buildPayload())
 }</code></pre>
           </article>
         </div>
@@ -183,7 +228,7 @@ logger.info(<span class="tok-str">'Fetched user'</span>, { userId: <span class="
         <div class="section__head">
           <p class="eyebrow">用法</p>
           <h2 class="section__title">从默认实例到精细控制。</h2>
-          <p class="section__sub">默认导出、独立实例、子 logger、运行时配置更新。</p>
+          <p class="section__sub">默认导出、独立实例、子 logger、sink 出口、运行时配置更新。</p>
         </div>
 
         <div class="demo__tabs" role="tablist" aria-label="用法示例">
@@ -204,6 +249,15 @@ logger.info(<span class="tok-str">'Fetched user'</span>, { userId: <span class="
             data-tab="child"
           >
             子 logger
+          </button>
+          <button
+            class="demo__tab"
+            role="tab"
+            aria-selected="false"
+            aria-controls="tab-sink"
+            data-tab="sink"
+          >
+            Sink 出口
           </button>
           <button
             class="demo__tab"
@@ -235,20 +289,30 @@ logger.error(<span class="tok-var">new</span> Error(<span class="tok-str">'unexp
             class="demo__code"
           ><code><span class="tok-var">import</span> { Logger } <span class="tok-var">from</span> <span class="tok-str">'@chaeco/lite-log'</span>;
 
-<span class="tok-var">const</span> log = <span class="tok-var">new</span> Logger({
-  name: <span class="tok-str">'payment'</span>,
-  level: <span class="tok-str">'debug'</span>,
-  console: { colors: <span class="tok-kw">true</span>, timestamp: <span class="tok-kw">true</span> },
-});
-
-<span class="tok-comment">// 继承 level / console / format</span>
+<span class="tok-var">const</span> log = <span class="tok-var">new</span> Logger({ name: <span class="tok-str">'payment'</span> });
 <span class="tok-var">const</span> httpLog = log.child(<span class="tok-str">'http'</span>);
-httpLog.debug(<span class="tok-str">'GET /api/user 200'</span>);
-<span class="tok-comment">// 输出前缀: payment:http</span>
 
-<span class="tok-comment">// 子级单独覆盖</span>
+<span class="tok-comment">// 父级变更实时作用于整棵子树</span>
+log.setLevel(<span class="tok-str">'debug'</span>);
+httpLog.debug(<span class="tok-str">'GET /api/user 200'</span>);   <span class="tok-comment">// 现在可见</span>
+
+<span class="tok-comment">// 子级显式覆盖固定在该子级</span>
 <span class="tok-var">const</span> silentChild = log.child(<span class="tok-str">'silent'</span>,
   { console: { enabled: <span class="tok-kw">false</span> } });</code></pre>
+        </div>
+
+        <div class="demo__panel" id="tab-sink" role="tabpanel" data-panel="sink">
+          <pre
+            class="demo__code"
+          ><code><span class="tok-comment">// 与 console 解耦的日志出口</span>
+<span class="tok-var">const</span> remove = logger.addSink((entry) =&gt; {
+  transport.enqueue(entry);   <span class="tok-comment">// entry.data 是额外参数数组</span>
+});
+
+logger.updateConfig({ console: { enabled: <span class="tok-kw">false</span> } });
+logger.info(<span class="tok-str">'still reported'</span>);   <span class="tok-comment">// 仍然进 sink</span>
+
+remove();                     <span class="tok-comment">// 取消注册</span></code></pre>
         </div>
 
         <div class="demo__panel" id="tab-config" role="tabpanel" data-panel="config">
@@ -261,11 +325,12 @@ log.updateConfig({
 <span class="tok-comment">// 仅更新 format 选项</span>
 log.configureFormat({
   timestampFormat: <span class="tok-str">'datetime'</span>,
-  includeStack: <span class="tok-kw">false</span>,
+  timeZone: <span class="tok-str">'utc'</span>,          <span class="tok-comment">// 默认 'local'</span>
+  includeStack: <span class="tok-kw">false</span>,       <span class="tok-comment">// 生产建议关闭</span>
 });
 
 <span class="tok-comment">// 事件监听</span>
-<span class="tok-var">const</span> handler = (event) =&gt; console.log(event.data);
+<span class="tok-var">const</span> handler = (event) =&gt; report(event.data);
 log.on(<span class="tok-str">'levelChange'</span>, handler);
 log.off(<span class="tok-str">'levelChange'</span>, handler);</code></pre>
         </div>
@@ -289,24 +354,39 @@ log.off(<span class="tok-str">'levelChange'</span>, handler);</code></pre>
             </thead>
             <tbody>
               <tr>
-                <td><code>debug/info/warn/error</code></td>
+                <td><code>debug / info / warn / error</code></td>
                 <td><code>(...args) =&gt; void</code></td>
-                <td>分级记录</td>
+                <td>分级记录（debug 走 console.debug）</td>
+              </tr>
+              <tr>
+                <td><code>isLevelEnabled</code></td>
+                <td><code>(level) =&gt; boolean</code></td>
+                <td>热路径判级，约 0.05 µs</td>
               </tr>
               <tr>
                 <td><code>setLevel / getLevel</code></td>
-                <td><code>(level) / () =&gt; LogLevel</code></td>
-                <td>运行时调整级别</td>
+                <td><code>(level)</code> / <code>() =&gt; LogLevel</code></td>
+                <td>调整 / 读取生效等级（含继承）</td>
               </tr>
               <tr>
                 <td><code>child</code></td>
                 <td><code>(name, options?) =&gt; Logger</code></td>
-                <td>命名空间子 logger</td>
+                <td>命名空间子 logger，实时继承</td>
               </tr>
               <tr>
                 <td><code>on / off</code></td>
                 <td><code>(type, handler) =&gt; void</code></td>
-                <td>事件监听</td>
+                <td>事件监听（重复注册会被忽略）</td>
+              </tr>
+              <tr>
+                <td><code>addSink</code></td>
+                <td><code>(sink) =&gt; () =&gt; void</code></td>
+                <td>注册日志出口，返回取消函数</td>
+              </tr>
+              <tr>
+                <td><code>formatEntry</code></td>
+                <td><code>(entry) =&gt; string</code></td>
+                <td>将一条日志渲染为纯文本</td>
               </tr>
               <tr>
                 <td><code>updateConfig</code></td>
@@ -317,6 +397,11 @@ log.off(<span class="tok-str">'levelChange'</span>, handler);</code></pre>
                 <td><code>configureFormat</code></td>
                 <td><code>(options) =&gt; void</code></td>
                 <td>仅更新 format</td>
+              </tr>
+              <tr>
+                <td><code>configureErrorHandling</code></td>
+                <td><code>(options) =&gt; void</code></td>
+                <td>仅更新错误处理</td>
               </tr>
             </tbody>
           </table>
@@ -331,7 +416,7 @@ log.off(<span class="tok-str">'levelChange'</span>, handler);</code></pre>
           <pre
             class="cta__cmd"
           ><code>$ npm install @chaeco/lite-log</code><span class="cta__cursor" aria-hidden="true"></span></pre>
-          <p class="cta__note">ESM / CJS / UMD · 全 TypeScript · MIT</p>
+          <p class="cta__note">ESM / CJS / UMD（UMD ≈4 KB gzip）· 全 TypeScript · MIT</p>
           <div class="cta__actions">
             <a
               class="btn btn--solid"

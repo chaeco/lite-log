@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Lite Log — Lightweight Frontend Logger</title>
+    <meta
+      name="description"
+      content="Lite Log: a lightweight frontend logger with zero runtime dependencies. Native %c colour output, caller location, live-inheriting child loggers, event hooks and sinks — slimmed down from @chaeco/logger."
+    />
+    <link rel="alternate" hreflang="zh-CN" href="./index.html" />
+    <link rel="alternate" hreflang="en" href="./index.en.html" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0f14'/%3E%3Ctext x='16' y='23' font-family='monospace' font-size='18' font-weight='700' fill='%2306b6d4' text-anchor='middle'%3E%3E_%3C/text%3E%3C/svg%3E"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;1,400&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <div class="backdrop" aria-hidden="true">
+      <div class="backdrop__grid"></div>
+      <div class="backdrop__glow"></div>
+    </div>
+
+    <header class="nav">
+      <div class="nav__inner">
+        <a class="brand" href="#top">
+          <span class="brand__mark" aria-hidden="true">&gt;_</span>
+          <span class="brand__name">lite-log</span>
+        </a>
+        <nav class="nav__links" aria-label="Page navigation">
+          <a href="#why">Why</a>
+          <a href="#features">Features</a>
+          <a href="#demo">Usage</a>
+          <a href="#api">API</a>
+          <a href="#install">Install</a>
+        </nav>
+        <a class="btn btn--solid nav__cta" href="#install">Get started</a>
+        <a class="nav__lang" href="./index.html?lang=zh" hreflang="zh-CN" lang="zh-CN">中文</a>
+      </div>
+    </header>
+
+    <main id="main">
+      <!-- ── Hero ───────────────────────────────────────────── -->
+      <section class="hero" id="top">
+        <div class="hero__inner">
+          <div class="hero__copy">
+            <p class="eyebrow reveal">Browser-first · Zero runtime dependencies</p>
+            <h1 class="hero__title">
+              <span class="line"><span class="word">Light,</span></span>
+              <span class="line"><span class="word accent">but complete</span></span>
+            </h1>
+            <p class="hero__lead reveal">
+              Slimmed down from <code>@chaeco/logger</code> with the filesystem layer removed —
+              native <code>%c</code> colour output, caller location, live-inheriting child loggers,
+              event hooks and <code>sink</code> outlets, all in TypeScript.
+            </p>
+            <div class="hero__actions reveal">
+              <a class="btn btn--solid" href="#install">npm install @chaeco/lite-log</a>
+              <a class="btn btn--ghost" href="#demo">See usage ↓</a>
+            </div>
+          </div>
+
+          <div class="terminal reveal" aria-label="Lite Log demo terminal">
+            <div class="terminal__bar">
+              <span class="terminal__dot" aria-hidden="true"></span>
+              <span class="terminal__dot" aria-hidden="true"></span>
+              <span class="terminal__dot" aria-hidden="true"></span>
+              <span class="terminal__title">console — browser output</span>
+            </div>
+            <div class="terminal__body">
+              <pre class="terminal__code" id="terminalCode"><code></code></pre>
+              <div class="terminal__output" id="terminalOutput">
+                <div class="terminal__row"><span class="tok-comment">-- output</span></div>
+                <div class="terminal__row tok-sql" id="termSql"></div>
+                <div class="terminal__row"><span class="tok-comment">-- notes</span></div>
+                <div class="terminal__row tok-param" id="termParams"></div>
+                <div class="terminal__row"><span class="tok-comment">-- channel</span></div>
+                <div class="terminal__row terminal__result" id="termResult"></div>
+              </div>
+              <div class="terminal__caret" id="terminalCaret" aria-hidden="true">█</div>
+            </div>
+          </div>
+        </div>
+        <div class="hero__scroll-hint" aria-hidden="true">
+          <span>Scroll</span>
+          <span class="hero__scroll-line"></span>
+        </div>
+      </section>
+
+      <script type="application/json" id="terminalSteps">
+        [
+          {
+            "code": "import logger from '@chaeco/lite-log';\n\nlogger.info('App started');",
+            "sql": "[14:02:11.482] app INFO  (src/main.ts:12) App started",
+            "params": "local time · caller location · info in cyan",
+            "result": "console.log · default instance"
+          },
+          {
+            "code": "const log = new Logger({ name: 'payment' });\n\nconst httpLog = log.child('http');\nlog.setLevel('debug');        // the child follows\nhttpLog.debug('GET /api/user 200');",
+            "sql": "[14:02:12.100] payment:http DEBUG (src/api.ts:8) GET /api/user 200",
+            "params": "parent level change · live namespace inheritance",
+            "result": "child logger"
+          },
+          {
+            "code": "logger.addSink((entry) => report(entry));\n\nlogger.error('Request failed', new Error('timeout'));",
+            "sql": "[14:02:13.300] app ERROR (src/api.ts:21) Request failed [Error: timeout]",
+            "params": "data: [err] — always an array of extra arguments",
+            "result": "console + sink, side by side"
+          }
+        ]
+      </script>
+
+      <!-- ── Facts ──────────────────────────────────────────── -->
+      <section class="facts" aria-label="Lite Log key facts">
+        <div class="facts__inner">
+          <div class="fact">
+            <span class="fact__value" data-count="0">0</span>
+            <span class="fact__label">runtime dependencies</span>
+          </div>
+          <div class="fact">
+            <span class="fact__value" data-count="5">5</span>
+            <span class="fact__label">levels (incl. silent)</span>
+          </div>
+          <div class="fact">
+            <span class="fact__value fact__value--mono">%c</span>
+            <span class="fact__label">native CSS colour</span>
+          </div>
+          <div class="fact">
+            <span class="fact__value">3</span>
+            <span class="fact__label">build outputs (ESM/CJS/UMD)</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ── Why ────────────────────────────────────────────── -->
+      <section class="why section" id="why">
+        <div class="section__head">
+          <p class="eyebrow">Why Lite Log</p>
+          <h2 class="section__title">Browser logging, kept light.</h2>
+          <p class="section__sub">No filesystem, no chalk — the platform already does the work.</p>
+        </div>
+        <div class="why__grid" id="features">
+          <article class="card reveal">
+            <div class="card__icon" aria-hidden="true">%</div>
+            <h3 class="card__title">Native colour output</h3>
+            <p class="card__body">
+              Colours every level with the browser's native <code>%c</code> CSS syntax — no ANSI
+              codes, no chalk; Node / Workers fall back to plain text automatically.
+            </p>
+            <pre
+              class="card__code"
+            ><code>console.log(<span class="tok-str">'%c...'</span>, <span class="tok-str">'color: #22d3ee'</span>)
+<span class="tok-comment">// info → cyan · warn → amber · error → red</span></code></pre>
+          </article>
+          <article class="card reveal">
+            <div class="card__icon" aria-hidden="true">?</div>
+            <h3 class="card__title">Caller location</h3>
+            <p class="card__body">
+              Skips internal frames by a fixed count (never by method name) and parses only the
+              frames around the target, with an LRU cache — switch it off in production.
+            </p>
+            <pre
+              class="card__code"
+            ><code><span class="tok-comment">// caller location is added automatically</span>
+logger.info(<span class="tok-str">'Fetched user'</span>, { userId: <span class="tok-num">123</span> })
+<span class="tok-comment">// → utils/user.ts:42</span></code></pre>
+          </article>
+          <article class="card reveal">
+            <div class="card__icon" aria-hidden="true">↗</div>
+            <h3 class="card__title">Sink outlets</h3>
+            <p class="card__body">
+              <code>addSink()</code> hands you structured <code>LogEntry</code> objects — shipping,
+              buffering and redaction stay independent of the console.
+            </p>
+            <pre class="card__code"><code>logger.addSink(entry =&gt;
+  transport.enqueue(entry))
+
+<span class="tok-comment">// entry.data is the extra-arguments array</span></code></pre>
+          </article>
+          <article class="card reveal">
+            <div class="card__icon" aria-hidden="true">⇄</div>
+            <h3 class="card__title">Live child loggers</h3>
+            <p class="card__body">
+              <code>child()</code> stores overrides only: change the parent level or silence its
+              console and the whole subtree follows immediately.
+            </p>
+            <pre
+              class="card__code"
+            ><code><span class="tok-var">const</span> http = log.child(<span class="tok-str">'http'</span>)
+
+log.setLevel(<span class="tok-str">'debug'</span>)   <span class="tok-comment">// http follows too</span></code></pre>
+          </article>
+          <article class="card reveal">
+            <div class="card__icon" aria-hidden="true">!</div>
+            <h3 class="card__title">Custom formatter</h3>
+            <p class="card__body">
+              <code>format.formatter</code> receives the full <code>LogEntry</code>; pass
+              <code>undefined</code> at runtime to drop it again.
+            </p>
+            <pre class="card__code"><code>format: {
+  formatter: (entry) =&gt;
+    <span class="tok-str">`[${entry.level.toUpperCase()}] ${entry.message}`</span>,
+}</code></pre>
+          </article>
+          <article class="card reveal">
+            <div class="card__icon" aria-hidden="true">»</div>
+            <h3 class="card__title">Hot-path guard</h3>
+            <p class="card__body">
+              <code>isLevelEnabled()</code> filters first; a suppressed log costs about 0.05 µs —
+              its arguments are never touched.
+            </p>
+            <pre
+              class="card__code"
+            ><code><span class="tok-var">if</span> (log.isLevelEnabled(<span class="tok-str">'debug'</span>)) {
+  log.debug(<span class="tok-str">'expensive'</span>, buildPayload())
+}</code></pre>
+          </article>
+        </div>
+      </section>
+
+      <!-- ── Usage ──────────────────────────────────────────── -->
+      <section class="demo section" id="demo">
+        <div class="section__head">
+          <p class="eyebrow">Usage</p>
+          <h2 class="section__title">From the default instance to fine-grained control.</h2>
+          <p class="section__sub">
+            Default export, standalone instances, child loggers, sinks and runtime config.
+          </p>
+        </div>
+
+        <div class="demo__tabs" role="tablist" aria-label="Usage examples">
+          <button
+            class="demo__tab is-active"
+            role="tab"
+            aria-selected="true"
+            aria-controls="tab-basic"
+            data-tab="basic"
+          >
+            Quick start
+          </button>
+          <button
+            class="demo__tab"
+            role="tab"
+            aria-selected="false"
+            aria-controls="tab-child"
+            data-tab="child"
+          >
+            Child loggers
+          </button>
+          <button
+            class="demo__tab"
+            role="tab"
+            aria-selected="false"
+            aria-controls="tab-sink"
+            data-tab="sink"
+          >
+            Sinks
+          </button>
+          <button
+            class="demo__tab"
+            role="tab"
+            aria-selected="false"
+            aria-controls="tab-config"
+            data-tab="config"
+          >
+            Runtime config
+          </button>
+        </div>
+
+        <div class="demo__panel is-active" id="tab-basic" role="tabpanel" data-panel="basic">
+          <pre
+            class="demo__code"
+          ><code><span class="tok-var">import</span> logger <span class="tok-var">from</span> <span class="tok-str">'@chaeco/lite-log'</span>;
+
+logger.info(<span class="tok-str">'App started'</span>);
+logger.debug(<span class="tok-str">'Fetched user'</span>, { userId: <span class="tok-num">123</span> });
+logger.warn(<span class="tok-str">'Slow response detected'</span>);
+logger.error(<span class="tok-str">'Request failed'</span>, <span class="tok-var">new</span> Error(<span class="tok-str">'timeout'</span>));
+
+<span class="tok-comment">// Pass an Error directly — the message is extracted</span>
+logger.error(<span class="tok-var">new</span> Error(<span class="tok-str">'unexpected state'</span>));</code></pre>
+        </div>
+
+        <div class="demo__panel" id="tab-child" role="tabpanel" data-panel="child">
+          <pre
+            class="demo__code"
+          ><code><span class="tok-var">import</span> { Logger } <span class="tok-var">from</span> <span class="tok-str">'@chaeco/lite-log'</span>;
+
+<span class="tok-var">const</span> log = <span class="tok-var">new</span> Logger({ name: <span class="tok-str">'payment'</span> });
+<span class="tok-var">const</span> httpLog = log.child(<span class="tok-str">'http'</span>);
+
+<span class="tok-comment">// parent changes apply to the whole subtree</span>
+log.setLevel(<span class="tok-str">'debug'</span>);
+httpLog.debug(<span class="tok-str">'GET /api/user 200'</span>);   <span class="tok-comment">// now visible</span>
+
+<span class="tok-comment">// explicit overrides stay pinned to the child</span>
+<span class="tok-var">const</span> silentChild = log.child(<span class="tok-str">'silent'</span>,
+  { console: { enabled: <span class="tok-kw">false</span> } });</code></pre>
+        </div>
+
+        <div class="demo__panel" id="tab-sink" role="tabpanel" data-panel="sink">
+          <pre
+            class="demo__code"
+          ><code><span class="tok-comment">// an outlet that is independent of the console</span>
+<span class="tok-var">const</span> remove = logger.addSink((entry) =&gt; {
+  transport.enqueue(entry);   <span class="tok-comment">// entry.data is the extra-arguments array</span>
+});
+
+logger.updateConfig({ console: { enabled: <span class="tok-kw">false</span> } });
+logger.info(<span class="tok-str">'still reported'</span>);   <span class="tok-comment">// still reaches the sink</span>
+
+remove();                     <span class="tok-comment">// unregister</span></code></pre>
+        </div>
+
+        <div class="demo__panel" id="tab-config" role="tabpanel" data-panel="config">
+          <pre
+            class="demo__code"
+          ><code><span class="tok-comment">// update any combination at runtime</span>
+log.updateConfig({
+  level: <span class="tok-str">'error'</span>,
+  console: { colors: <span class="tok-kw">false</span> },
+});
+
+<span class="tok-comment">// format options only</span>
+log.configureFormat({
+  timestampFormat: <span class="tok-str">'datetime'</span>,
+  timeZone: <span class="tok-str">'utc'</span>,          <span class="tok-comment">// default: 'local'</span>
+  includeStack: <span class="tok-kw">false</span>,       <span class="tok-comment">// recommended in production</span>
+});
+
+<span class="tok-comment">// event listeners</span>
+<span class="tok-var">const</span> handler = (event) =&gt; report(event.data);
+log.on(<span class="tok-str">'levelChange'</span>, handler);
+log.off(<span class="tok-str">'levelChange'</span>, handler);</code></pre>
+        </div>
+      </section>
+
+      <!-- ── API reference ──────────────────────────────────── -->
+      <section class="honest section" id="api">
+        <div class="section__head">
+          <p class="eyebrow">API reference</p>
+          <h2 class="section__title">A small but complete surface.</h2>
+          <p class="section__sub">Logging, config, children and hooks — all at a glance.</p>
+        </div>
+        <div class="table-wrap reveal">
+          <table>
+            <thead>
+              <tr>
+                <th>Method</th>
+                <th>Signature</th>
+                <th>Description</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>debug / info / warn / error</code></td>
+                <td><code>(...args) =&gt; void</code></td>
+                <td>Log at a level (debug goes to console.debug)</td>
+              </tr>
+              <tr>
+                <td><code>isLevelEnabled</code></td>
+                <td><code>(level) =&gt; boolean</code></td>
+                <td>Hot-path guard, ~0.05 µs when suppressed</td>
+              </tr>
+              <tr>
+                <td><code>setLevel / getLevel</code></td>
+                <td><code>(level)</code> / <code>() =&gt; LogLevel</code></td>
+                <td>Change / read the effective level (including inheritance)</td>
+              </tr>
+              <tr>
+                <td><code>child</code></td>
+                <td><code>(name, options?) =&gt; Logger</code></td>
+                <td>Namespaced child logger with live inheritance</td>
+              </tr>
+              <tr>
+                <td><code>on / off</code></td>
+                <td><code>(type, handler) =&gt; void</code></td>
+                <td>Event listeners (duplicate registrations are ignored)</td>
+              </tr>
+              <tr>
+                <td><code>addSink</code></td>
+                <td><code>(sink) =&gt; () =&gt; void</code></td>
+                <td>Register a log outlet; returns the remover</td>
+              </tr>
+              <tr>
+                <td><code>formatEntry</code></td>
+                <td><code>(entry) =&gt; string</code></td>
+                <td>Render one entry as plain text</td>
+              </tr>
+              <tr>
+                <td><code>updateConfig</code></td>
+                <td><code>(options) =&gt; void</code></td>
+                <td>Partial update of any config option</td>
+              </tr>
+              <tr>
+                <td><code>configureFormat</code></td>
+                <td><code>(options) =&gt; void</code></td>
+                <td>Format options only</td>
+              </tr>
+              <tr>
+                <td><code>configureErrorHandling</code></td>
+                <td><code>(options) =&gt; void</code></td>
+                <td>Error handling only</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ── Install / CTA ──────────────────────────────────── -->
+      <section class="cta section" id="install">
+        <div class="cta__box">
+          <p class="eyebrow">Get started</p>
+          <h2 class="cta__title">Zero dependencies. Zero weight.</h2>
+          <pre
+            class="cta__cmd"
+          ><code>$ npm install @chaeco/lite-log</code><span class="cta__cursor" aria-hidden="true"></span></pre>
+          <p class="cta__note">ESM / CJS / UMD (UMD ≈4 KB gzip) · TypeScript · MIT</p>
+          <div class="cta__actions">
+            <a
+              class="btn btn--solid"
+              href="https://github.com/chaeco/lite-log"
+              target="_blank"
+              rel="noopener"
+              >GitHub →</a
+            >
+            <a
+              class="btn btn--ghost"
+              href="https://github.com/chaeco/lite-log#readme"
+              target="_blank"
+              rel="noopener"
+              >Read the docs</a
+            >
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="footer__inner">
+        <span class="brand"
+          ><span class="brand__mark" aria-hidden="true">&gt;_</span> lite-log</span
+        >
+        <p>Light, but complete · Browser-first · Zero dependencies</p>
+        <p class="footer__meta">MIT License · @chaeco/lite-log</p>
+      </div>
+    </footer>
+
+    <script src="app.js"></script>
+  </body>
+</html>

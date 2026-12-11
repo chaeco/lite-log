@@ -40,3 +40,4 @@ class ColorUtils {
 }
 
 exports.ColorUtils = ColorUtils;
+//# sourceMappingURL=color-utils.cjs.map

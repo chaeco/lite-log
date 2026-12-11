@@ -32,12 +32,15 @@ jobs:
       - name: Type check
         run: npm run typecheck
 
+      - name: Validate package exports
+        run: npx --yes publint
+
   test:
     name: Tests (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node-version: [18.x, 20.x, 22.x]
+        node-version: [20.x, 22.x, 24.x]
 
     steps:
       - uses: actions/checkout@v4
@@ -72,3 +75,8 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Check committed dist is up to date
+        run: |
+          git status --porcelain dist
+          test -z "$(git status --porcelain dist)"

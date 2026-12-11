@@ -2,83 +2,181 @@
  * 调用栈解析工具
  * @internal
  * 负责从 Error 堆栈中提取调用日志方法的文件路径和行号，并带 LRU 缓存。
- * 兼容浏览器与 Node.js 运行时。
+ * 兼容浏览器与 Node.js 运行时（V8 / SpiderMonkey / JavaScriptCore）。
  */
-/** Logger 内部方法集合（用于栈帧过滤，无需类名前缀以兼容压缩构建） */
-const INTERNAL_METHODS = new Set([
-    'getCallerInfo',
-    'createLogEntry',
-    'log',
-    'info',
-    'warn',
-    'error',
-    'debug',
-]);
+/**
+ * 跳过多少帧之后才开始查找调用者（0 = 返回 `getCallerInfo` 自身的调用者）
+ * @remarks 使用固定帧数而不是"方法名匹配"：
+ * 方法名匹配会把用户自己的 `log()` / `error()` 包装函数误判成内部帧，
+ * 且依赖压缩构建后的行为；帧数是确定的，不会被压缩或重命名影响。
+ */
+const DEFAULT_SKIP_FRAMES = 1;
+/** 目标帧缺少数位置信息时，最多继续向后扫描的帧数 */
+const MAX_EXTRA_FRAMES = 8;
+/** 这些路径不是"用户代码"，不作为调用者返回 */
+const IGNORED_PATH_PATTERNS = ['node:internal', 'node_modules', '<anonymous>', 'native'];
+const V8_NAMED_FRAME = /^at\s+.*?\s+\((.+):(\d+):(\d+)\)$/;
+const V8_ANONYMOUS_FRAME = /^at\s+(?:async\s+)?(.+):(\d+):(\d+)$/;
+const LEGACY_FRAME = /^(?:.*@)?(.+):(\d+):(\d+)$/;
+/**
+ * 简化堆栈里的路径
+ * @remarks
+ * - `http(s)://`：保留 origin 之后的路径部分（浏览器里更有意义）
+ * - `file://`：还原为文件系统路径（Windows 盘符去掉前导 `/`）
+ * - 其它协议与普通路径：原样返回
+ *
+ * 注意：只有包含 `://` 的字符串才会被当作 URL 解析。
+ * `C:\Users\a.ts` 这类 Windows 路径传给 `new URL()` 不会抛错，
+ * 而是被解析成 `c:` 协议并把反斜杠当成转义符——必须提前拦截。
+ */
+function simplifyStackPath(rawPath) {
+    if (!rawPath.includes('://'))
+        return rawPath;
+    try {
+        const url = new URL(rawPath);
+        if (url.protocol === 'file:') {
+            let path = url.pathname;
+            try {
+                path = decodeURIComponent(path);
+            }
+            catch (_a) {
+                /* 保留未解码路径 */
+            }
+            // Windows: file:///C:/dir/file.ts -> C:/dir/file.ts
+            if (/^\/[A-Za-z]:/.test(path))
+                path = path.slice(1);
+            return path;
+        }
+        if (url.protocol === 'http:' || url.protocol === 'https:') {
+            return url.pathname + url.search;
+        }
+        // webpack:// / vite: / chrome-extension:// ...
+        return url.pathname || rawPath;
+    }
+    catch (_b) {
+        return rawPath;
+    }
+}
+/** 解析单帧堆栈行，兼容 V8 / SpiderMonkey / JavaScriptCore 格式 */
+function parseStackFrame(line) {
+    var _a, _b;
+    const match = (_b = (_a = line.match(V8_NAMED_FRAME)) !== null && _a !== void 0 ? _a : line.match(V8_ANONYMOUS_FRAME)) !== null && _b !== void 0 ? _b : line.match(LEGACY_FRAME);
+    if (!match || !match[1] || !match[2])
+        return null;
+    return { file: simplifyStackPath(match[1]), line: parseInt(match[2], 10) };
+}
+function isIgnoredPath(file) {
+    if (!file)
+        return true;
+    return IGNORED_PATH_PATTERNS.some((pattern) => file.includes(pattern));
+}
+/**
+ * 从已拆分的堆栈行中选出目标帧
+ * @remarks 纯函数，便于用伪造堆栈验证 node_modules / node:internal 过滤行为。
+ * `frameIndex` 是“包含被过滤帧”的原始序号——缓存只应在它等于 skip 时使用。
+ */
+function pickCallerFrame(lines, skip) {
+    let frameIndex = 0;
+    for (const raw of lines) {
+        const line = raw.trim();
+        if (!line || line.startsWith('Error'))
+            continue;
+        const frame = parseStackFrame(line);
+        if (!frame)
+            continue;
+        if (frameIndex < skip) {
+            frameIndex++;
+            continue;
+        }
+        if (isIgnoredPath(frame.file)) {
+            frameIndex++;
+            continue;
+        }
+        return { frame, frameIndex };
+    }
+    return null;
+}
 class CallerInfoHelper {
     constructor(maxCacheSize = 500) {
         this.cache = new Map();
-        this.maxCacheSize = maxCacheSize;
-    }
-    /**
-     * 判断栈帧行是否属于 Logger 内部调用
-     * 使用正则提取方法名（不依赖类名前缀），兼容压缩后的生产构建
-     */
-    isInternalFrame(line) {
-        // V8 格式: "at ClassName.methodName (file:line:col)" 或 "at methodName (file:line:col)"
-        const match = line.match(/at\s+(?:\w+\.)?(\w+)\s*\(/);
-        return match ? INTERNAL_METHODS.has(match[1]) : false;
+        this.maxCacheSize = Math.max(1, maxCacheSize);
     }
     /**
      * 获取当前调用者的文件路径和行号
+     * @param skipFrames 跳过多少帧（默认 1：跳过 `getCallerInfo` 自身）
+     * @remarks
+     * Logger 内部调用时固定传 3（`getCallerInfo` → `log` → `info/warn/error/debug`），
+     * 因此不会因为用户代码里有同名方法而错位。
      */
-    getCallerInfo() {
-        var _a;
-        const error = new Error();
-        const stack = error.stack;
-        if (!stack)
+    getCallerInfo(skipFrames = DEFAULT_SKIP_FRAMES) {
+        const skip = Number.isFinite(skipFrames) ? Math.max(0, Math.floor(skipFrames)) : 0;
+        // 第一遍：把 stackTraceLimit 降到“刚好够目标帧”再抓取，V8 上便宜约 2-3 倍。
+        //
+        // 两个坑：
+        // 1. V8 在 `new Error()` 构造时就采集帧，所以 limit 必须在构造前设置、在 finally 里还原。
+        // 2. Error 必须直接在这里构造：放进辅助函数会多出一帧，调用者归属就会错位。
+        const fastLimit = skip + 2;
+        const previousLimit = typeof Error.stackTraceLimit === 'number' ? Error.stackTraceLimit : undefined;
+        let fastStack;
+        if (previousLimit !== undefined && previousLimit > fastLimit) {
+            try {
+                Error.stackTraceLimit = fastLimit;
+                fastStack = new Error().stack;
+            }
+            catch (_a) {
+                fastStack = new Error().stack;
+            }
+            finally {
+                Error.stackTraceLimit = previousLimit;
+            }
+        }
+        else {
+            fastStack = new Error().stack;
+        }
+        if (!fastStack)
             return {};
-        const stackLines = stack.split('\n');
-        // 缓存键：哈希 + 前 3 行栈帧原文，消除哈希碰撞窗口
-        const cacheKey = this.simpleHash(stack) + '|' + stackLines.slice(0, 3).join('|');
-        const cached = this.cache.get(cacheKey);
+        const fastLines = fastStack.split('\n', fastLimit + 1);
+        const key = `${skip}|${hashLines(fastLines.slice(0, skip + 2))}`;
+        const cached = this.cache.get(key);
         if (cached) {
-            // refresh order for LRU
-            this.cache.delete(cacheKey);
-            this.cache.set(cacheKey, cached);
-            return cached;
+            // 刷新 LRU 顺序
+            this.cache.delete(key);
+            this.cache.set(key, cached);
+            return { ...cached };
         }
-        for (let i = 0; i < stackLines.length; i++) {
-            const line = (_a = stackLines[i]) === null || _a === void 0 ? void 0 : _a.trim();
-            if (!line)
-                continue;
-            if (line.startsWith('Error'))
-                continue;
-            // 跳过所有 logger 内部帧（方法名匹配，不依赖类名前缀）
-            if (this.isInternalFrame(line)) {
-                continue;
+        const fastFound = pickCallerFrame(fastLines, skip);
+        if (fastFound) {
+            // 只有“目标帧恰好落在理论位置”时才可缓存：
+            // 若目标帧被 node_modules / node:internal 过滤掉，答案取决于更深的帧，
+            // 而缓存键只覆盖到目标帧位置——两个不同调用点会共享该键并互相污染。
+            if (fastFound.frameIndex === skip)
+                this.cacheResult(key, fastFound.frame);
+            return { ...fastFound.frame };
+        }
+        // 目标帧可能被过滤掉：用更深的限制重抓一次（此路径不缓存，避免键截断问题）
+        const deepLimit = skip + 2 + MAX_EXTRA_FRAMES;
+        let deepStack;
+        if (previousLimit !== undefined && previousLimit > deepLimit) {
+            try {
+                Error.stackTraceLimit = deepLimit;
+                deepStack = new Error().stack;
             }
-            // 匹配文件路径和行号（支持 V8 和 SpiderMonkey 格式）
-            const match = line.match(/\((.+?):(\d+):\d+\)$/) || line.match(/at (.+?):(\d+):\d+$/);
-            if (match && match[1] && match[2]) {
-                const filePath = match[1];
-                const lineNumber = parseInt(match[2], 10);
-                if (filePath && !filePath.includes('node:internal') && !filePath.includes('node_modules')) {
-                    // 浏览器：保留 URL 中 origin 之后的路径部分，使其简洁
-                    let simplifiedPath = filePath;
-                    try {
-                        const url = new URL(filePath);
-                        simplifiedPath = url.pathname + (url.search || '');
-                    }
-                    catch (_b) {
-                        // 非 URL（如 Node.js 绝对路径），保持原样
-                    }
-                    const result = { file: simplifiedPath, line: lineNumber };
-                    this.cacheResult(cacheKey, result);
-                    return result;
-                }
+            catch (_b) {
+                deepStack = new Error().stack;
+            }
+            finally {
+                Error.stackTraceLimit = previousLimit;
             }
         }
-        return {};
+        else {
+            deepStack = new Error().stack;
+        }
+        if (!deepStack)
+            return {};
+        const deepFound = pickCallerFrame(deepStack.split('\n', deepLimit + 1), skip);
+        if (!deepFound)
+            return {};
+        return { ...deepFound.frame };
     }
     /** 清除缓存 */
     clearCache() {
@@ -89,33 +187,34 @@ class CallerInfoHelper {
         return this.cache.size;
     }
     // ─── 私有方法 ─────────────────────────────────────────────
-    /**
-     * 53 位非加密哈希（双 32 位混合）
-     * 参考：https://stackoverflow.com/a/52171480
-     */
-    simpleHash(str) {
-        let h1 = 0xdeadbeef;
-        let h2 = 0x41c6ce57;
-        for (let i = 0; i < str.length; i++) {
-            const char = str.charCodeAt(i);
-            h1 = Math.imul(h1 ^ char, 2654435761);
-            h2 = Math.imul(h2 ^ char, 1597334677);
-        }
-        h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-        h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-        const hash = 4294967296 * (2097151 & h2) + (h1 >>> 0);
-        return hash.toString(36);
-    }
     /** LRU 缓存写入：满时淘汰最旧项 */
     cacheResult(key, info) {
         if (this.cache.size >= this.maxCacheSize) {
             const firstKey = this.cache.keys().next().value;
-            if (firstKey !== undefined) {
+            if (firstKey !== undefined)
                 this.cache.delete(firstKey);
-            }
         }
         this.cache.set(key, info);
     }
 }
+/**
+ * 53 位非加密哈希（双 32 位混合）
+ * 参考：https://stackoverflow.com/a/52171480
+ * @remarks 只用于把“目标帧及之前几行”压成缓存键，避免在 Map 里存整段堆栈文本。
+ */
+function hashLines(lines) {
+    const str = lines.join('\n');
+    let h1 = 0xdeadbeef;
+    let h2 = 0x41c6ce57;
+    for (let i = 0; i < str.length; i++) {
+        const char = str.charCodeAt(i);
+        h1 = Math.imul(h1 ^ char, 2654435761);
+        h2 = Math.imul(h2 ^ char, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
 
-export { CallerInfoHelper };
+export { CallerInfoHelper, parseStackFrame, pickCallerFrame, simplifyStackPath };
+//# sourceMappingURL=caller-info.js.map

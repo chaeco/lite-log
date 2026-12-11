@@ -20,6 +20,7 @@ export default [
         process: 'readonly',
         URL: 'readonly',
         globalThis: 'readonly',
+        window: 'readonly',
       },
       ecmaVersion: 2018,
       sourceType: 'module',

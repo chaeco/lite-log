@@ -13,7 +13,17 @@
    * ------------------------------------------------------------------ */
 
   const stepsJson = document.getElementById('terminalSteps');
-  const terminalSteps = stepsJson ? JSON.parse(stepsJson.textContent) : [];
+  // 解析失败不应拖垮整页交互（滚动揭示、计数、Tab 都在同一个 IIFE 里）
+  const terminalSteps = (() => {
+    if (!stepsJson || !stepsJson.textContent) return [];
+    try {
+      const parsed = JSON.parse(stepsJson.textContent);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (error) {
+      console.warn('[website] 无法解析 #terminalSteps，已跳过终端演示', error);
+      return [];
+    }
+  })();
 
   const codeEl = document.getElementById('terminalCode');
   const sqlEl = document.getElementById('termSql');
@@ -109,7 +119,11 @@
 
   // 点击终端重跑当前步
   const terminal = document.querySelector('.terminal');
-  if (terminal && terminalSteps.length) {
+  // 所有终端节点都必须在，否则打字机动画会抛错并中断后续脚本
+  const terminalReady =
+    terminal && codeEl && sqlEl && paramsEl && resultEl && caretEl && terminalSteps.length > 0;
+
+  if (terminalReady) {
     terminal.addEventListener('click', () => {
       if (REDUCED) return;
       cancelAnimationFrame(rafId);
@@ -241,6 +255,22 @@
       e.preventDefault();
       tabs[next].focus();
       tabs[next].click();
+    });
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 语言切换：记住显式选择，避免下次访问被自动跳转覆盖
+   * ------------------------------------------------------------------ */
+
+  const langSwitch = document.querySelector('.nav__lang');
+  if (langSwitch) {
+    langSwitch.addEventListener('click', () => {
+      const target = langSwitch.getAttribute('hreflang') === 'en' ? 'en' : 'zh';
+      try {
+        localStorage.setItem('lite-log:lang', target);
+      } catch {
+        /* 隐私模式下忽略 */
+      }
     });
   }
 

@@ -5,6 +5,46 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.0.11] - 2026-12-11
+
+### Breaking Changes
+
+- **`LogEntry.data` 变为数组** — 始终是“消息之后的额外参数”：`info('m', a, b)` → `[a, b]`，`error(err, ctx)` → `[err, ctx]`。旧的 `{ error, additionalData }` 包装与三套形状全部移除。
+- **移除依赖注入** — `Logger` 构造函数不再接受 `deps`；`LoggerDependencies` 类型删除，`CallerInfoHelper` / `LogFormatter` 不再是公共 API。自定义输出统一走 `format.formatter` 与 `addSink()`。
+- **子 logger 改为实时继承** — `child()` 只保存显式覆盖项，父级后续 `setLevel()` / `updateConfig({ console })` / `configureFormat()` 会实时作用于子树（此前是创建时快照）。
+- **时间戳时区** — `time` / `datetime` 默认输出本地时间（此前实为 UTC）；新增 `format.timeZone: 'local' | 'utc'`。`LogEntry.timestamp` 仍是 UTC ISO 字符串。
+- **`debug()` 走 `console.debug`**（不可用时回退 `console.log`），DevTools 可单独过滤 verbose 输出。
+- **`console.colors` 默认值随环境** — 浏览器主线程为 `true`，Node / Worker 为 `false`（此前在 Node 下会打印 `%c` 与 CSS 字符串）。
+
+### Added
+
+- **Sink（日志出口）** — `addSink(sink)` 返回取消函数；与 console 是否开启无关，父级 sink 接收子 logger 日志；sink 抛错经 `onError(error, 'sink')` 上报且不影响其它 sink。新增 `formatEntry(entry)` 将条目渲染为纯文本。
+- **`isLevelEnabled(level)`** — 热路径判级，被过滤的日志约 0.1 µs。
+- **打包** — 生成 `dist/index.d.cts`（`moduleResolution: node16` 的 require 侧不再报 Masquerading as ESM）；新增 `unpkg` / `jsdelivr` / `browser` 字段；UMD 接入 terser（25.5 KB → 10.7 KB）并输出 sourcemap；CI 增加 `publint` 校验；Node 矩阵更新为 20/22/24。
+- **类型/测试** — `tsconfig.test.json` 让 `typecheck` 覆盖测试代码；新增 154 条用例，包含公共入口（`src/index.ts`）、Windows 路径、`%` 注入、等级校验、子 logger 继承等回归测试。
+
+### Fixed
+
+1. **时间戳偏差** — 此前所有 `time` / `datetime` 输出都是 UTC 切片，非 UTC 时区的用户看到的时间最多偏差 12 小时。
+2. **Windows 路径被 `new URL()` 破坏** — `C:\dir\app.ts` 会被解析成 `c:` 协议并丢失盘符；现在只对包含 `://` 的字符串做 URL 解析，`file://` 会还原为文件系统路径。
+3. **消息中的 `%` 被 console 当作占位符** — `info('100%c done')` 会多出一个 `%c` 并吞掉样式或 `data`。消息与数据不再拼进格式串（库自身生成的名称/路径仍转义 `%`）。
+4. **调用者归属错位** — 帧过滤曾按方法名匹配，用户自己的 `log()` / `error()` 包装函数会被误判为内部帧。改为固定帧数跳过 + 目标帧缺失时才向后扫描。
+5. **非法等级静默吞日志** — `level: process.env.LOG_LEVEL` 拼错会使所有日志消失；现在告警并保留原等级。`setLevel` 同样校验。
+6. **自定义 formatter 无法清除** — `configureFormat({ formatter: undefined })` 现在生效；其余 format 选项传 `undefined` 可恢复默认值。
+7. **`safeStringify` 把共享引用误判为 `[Circular]`** — 常见路径改用原生 `JSON.stringify`，仅循环引用 / BigInt 等失败场景才走保护性重试。
+8. **跨平台构建** — `build` 脚本不再使用 `rm -rf`（Windows cmd/PowerShell 会失败）。
+9. **测试覆盖不到公共出口** — 所有测试都直接引用内部模块，`src/index.ts` 零覆盖；现已补充入口测试并纳入覆盖率。
+
+### Changed
+
+- **格式化器改为无状态函数** — 配置由 `Logger` 单一持有并沿父链解析；`formatter` / `logger` 不再各自持有一部分运行时配置。
+- **调用栈解析重写** — 有界读取（只解析目标帧附近）替代“整条堆栈 hash”，V8 上利用 `Error.stackTraceLimit` 临时降限（立即还原、只降不升）；默认 `includeStack: true` 的单条日志开销从 ~34 µs 降到 ~11 µs，关闭调用栈约 2 µs。
+- **事件文案英文化** — `levelChange` 的 `message` 不再硬编码中文；重复注册同一 handler 会被忽略，`off()` 移除该 handler 的所有注册。
+- **文档与网站统一** — README / README.zh-CN / ARCHITECTURE / 官网文案与示例全部对齐当前实现：修掉网站示例里未定义的 `log`、旧 `data: { error }` 形状与缺失的调用位置；网站新增 Sink、实时继承、`isLevelEnabled` 三张卡片与 Sink/热路径示例，API 表补齐全部公共方法。
+- **官网双语** — 新增 `website/index.en.html`，与中文页结构完全一致（同一套 id / Tab / 演示脚本），带 `hreflang` 交替链接与导航语言切换，并纳入文档契约测试。
+- **语言自动识别** — `website/lang.js`：首次访问按 `navigator.languages` 跳到英文页；手动切换会在 `localStorage` 记住选择，之后不再自动跳转；`?lang=zh|en` 可强制切换。仅默认页加载，避免来回重定向。
+- **文档契约测试** — 新增 `tests/docs.test.ts`：校验每个公共方法都出现在两份 README 与两个语言的网站 API 表、双语章节/表格/站点结构一致、终端演示 JSON 可解析、锚点与 Tab 配对、架构文档描述与构建产物一致。
+
 ## [0.0.10] - 2026-08-24
 
 ### Removed

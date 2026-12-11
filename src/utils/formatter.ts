@@ -1,222 +1,188 @@
-import { LogEntry, FormatOptions } from '../core/types';
-import { ColorUtils } from './color-utils';
-
-/** 格式化器运行时配置 */
-export interface FormatterSettings {
-  consoleTimestamp: boolean;
-  consoleColors: boolean;
-  /** logger 内部发生错误时的回调（如自定义 formatter 抛出异常） */
-  onError?: (error: Error, context: string) => void;
-  format: {
-    timestampFormat: 'iso' | 'time' | 'datetime';
-    formatter?: (entry: LogEntry) => string;
-    includeStack: boolean;
-    includeName: boolean;
-  };
-}
-
-/**
- * 将时间戳字符串按格式简化输出
- */
-function formatTimestamp(ts: string, fmt: 'iso' | 'time' | 'datetime'): string {
-  switch (fmt) {
-    case 'time':
-      return ts.slice(11, 23); // HH:mm:ss.mmm
-    case 'datetime':
-      return ts.slice(0, 23).replace('T', ' '); // YYYY-MM-DD HH:mm:ss.mmm
-    case 'iso':
-    default:
-      return ts;
-  }
-}
-
 /**
  * 日志格式化器
  * @internal
- * 负责将 LogEntry 转换为可输出的字符串。
- * - `formatConsoleMessage`: 返回 `string[]`，第 0 项为
- *   带 %c 占位符的格式串，后续项为对应 CSS 样式字符串（浏览器彩色模式）；
- *   无色模式下返回单元素数组 `[plainText]`。
- * - `formatMessage`: 返回纯文本字符串，用于 MemoryTransport 等场景。
+ * 无状态：设置由调用方（Logger）传入，避免配置被两个对象同时持有。
  */
-export class LogFormatter {
-  private settings: FormatterSettings;
+import { LogEntry } from '../core/types';
+import { ColorUtils } from './color-utils';
 
-  constructor(settings: FormatterSettings) {
-    this.settings = settings;
+/** 格式化运行时配置 */
+export interface FormatterSettings {
+  /** 是否输出 `%c` 彩色格式 */
+  colors: boolean;
+  /** 是否显示时间戳 */
+  timestamp: boolean;
+  timestampFormat: 'iso' | 'time' | 'datetime';
+  timeZone: 'local' | 'utc';
+  /** 是否显示调用位置 */
+  includeStack: boolean;
+  /** 是否显示 logger 名称 */
+  includeName: boolean;
+}
+
+const pad2 = (value: number): string => (value < 10 ? `0${value}` : String(value));
+const pad3 = (value: number): string => value.toString().padStart(3, '0');
+
+/**
+ * 按格式/时区输出时间戳
+ * @remarks `iso` 始终是 UTC ISO 字符串；`time` / `datetime` 按时区输出人类可读时间。
+ */
+export function formatTimestamp(
+  timestamp: string,
+  format: FormatterSettings['timestampFormat'],
+  timeZone: FormatterSettings['timeZone']
+): string {
+  if (format === 'iso') return timestamp;
+
+  if (timeZone === 'utc') {
+    // ISO 字符串本身就是 UTC：直接切片比建 Date 更便宜
+    return format === 'time' ? timestamp.slice(11, 23) : timestamp.slice(0, 23).replace('T', ' ');
   }
 
-  /** 获取控制台是否启用颜色 */
-  get consoleColors(): boolean {
-    return this.settings.consoleColors;
-  }
-  /** 设置控制台是否启用颜色 */
-  setConsoleColors(enabled: boolean): void {
-    this.settings.consoleColors = enabled;
-  }
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return timestamp;
 
-  /** 获取控制台是否启用时间戳 */
-  get consoleTimestamp(): boolean {
-    return this.settings.consoleTimestamp;
-  }
-  /** 设置控制台是否启用时间戳 */
-  setConsoleTimestamp(enabled: boolean): void {
-    this.settings.consoleTimestamp = enabled;
-  }
+  const time = `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}.${pad3(
+    date.getMilliseconds()
+  )}`;
 
-  /** 获取格式化配置的只读快照 */
-  getFormatSettings(): Readonly<FormatterSettings['format']> {
-    return this.settings.format;
-  }
+  if (format === 'time') return time;
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${time}`;
+}
 
-  /** 设置错误回调 */
-  setOnError(handler: (error: Error, context: string) => void): void {
-    this.settings.onError = handler;
-  }
+/**
+ * 格式化为纯文本字符串（适合 sink / 测试 / 记录场景）
+ */
+export function formatMessage(entry: LogEntry, settings: FormatterSettings): string {
+  return buildPlainText(entry, settings);
+}
 
-  /** 更新格式化选项（支持部分更新） */
-  updateFormat(options: Partial<FormatOptions>): void {
-    const f = this.settings.format;
-    // options.enabled 已废弃，忽略
-    if (options.timestampFormat !== undefined) f.timestampFormat = options.timestampFormat;
-    if (options.formatter !== undefined) f.formatter = options.formatter;
-    if (options.includeStack !== undefined) f.includeStack = options.includeStack;
-    if (options.includeName !== undefined) f.includeName = options.includeName;
-  }
+/**
+ * 格式化为控制台输出参数数组
+ * @remarks
+ * 彩色模式返回 `[formatString, ...cssStyles, message, ...data]`。
+ * **消息与数据不参与格式串拼接**，因此消息里出现 `%s` / `%c` 不会被 console
+ * 当作格式指令消费掉；只有时间戳/名称/位置这些库自身生成的内容需要转义 `%`。
+ * 无色模式返回 `[plainText]`。
+ */
+export function formatConsoleMessage(entry: LogEntry, settings: FormatterSettings): unknown[] {
+  if (!settings.colors) return [buildPlainText(entry, settings)];
 
-  // ─── 公开格式化方法 ───────────────────────────────────────
+  const formatParts: string[] = [];
+  const styles: string[] = [];
 
-  /**
-   * 格式化为纯文本字符串（适合 MemoryTransport 等记录场景）
-   */
-  formatMessage(entry: LogEntry): string {
-    const { format } = this.settings;
-
-    if (format.formatter) {
-      try {
-        return format.formatter(entry);
-      } catch (e) {
-        this.settings.onError?.(e instanceof Error ? e : new Error(String(e)), 'formatter');
-        // fallthrough to default format
-      }
-    }
-
-    return this.buildPlainText(entry);
+  if (settings.timestamp) {
+    formatParts.push(
+      `%c[${escapePlaceholders(formatTimestamp(entry.timestamp, settings.timestampFormat, settings.timeZone))}]`
+    );
+    styles.push(ColorUtils.timestampStyle);
   }
 
-  /**
-   * 格式化为控制台输出参数数组。
-   * 彩色模式：`[formatStr, ...cssStyles]`，用于 `console.log(...parts)`。
-   * 无色模式：`[plainText]`。
-   */
-  formatConsoleMessage(entry: LogEntry): unknown[] {
-    const { consoleColors, consoleTimestamp, format } = this.settings;
+  if (settings.includeName && entry.name) {
+    formatParts.push(`%c[${escapePlaceholders(entry.name)}]`);
+    styles.push(ColorUtils.nameStyle);
+  }
 
-    if (format.formatter) {
-      try {
-        return [format.formatter(entry)];
-      } catch (e) {
-        this.settings.onError?.(e instanceof Error ? e : new Error(String(e)), 'formatter');
-        // fallthrough to default format
-      }
-    }
+  formatParts.push(`%c${entry.level.toUpperCase().padEnd(5)}`);
+  styles.push(ColorUtils.getLevelStyle(entry.level));
 
-    if (!consoleColors) {
-      return [this.buildPlainText(entry, consoleTimestamp)];
-    }
+  const location = formatLocation(entry, settings);
+  if (location) {
+    formatParts.push(`%c${escapePlaceholders(location)}`);
+    styles.push(ColorUtils.locationStyle);
+  }
 
-    // ── 彩色模式：构建 %c 格式串 ──
-    const fmtParts: string[] = [];
-    const styles: string[] = [];
-
-    // 时间戳
-    if (consoleTimestamp) {
-      fmtParts.push(`%c[${formatTimestamp(entry.timestamp, format.timestampFormat)}]`);
-      styles.push(ColorUtils.timestampStyle);
-    }
-
-    // logger 名称
-    if (format.includeName && entry.name) {
-      fmtParts.push(`%c[${entry.name}]`);
-      styles.push(ColorUtils.nameStyle);
-    }
-
-    // 日志级别
-    fmtParts.push(`%c${entry.level.toUpperCase().padEnd(5)}`);
-    styles.push(ColorUtils.getLevelStyle(entry.level));
-
-    // 调用位置
-    if (format.includeStack && entry.file && entry.line) {
-      fmtParts.push(`%c(${entry.file}:${entry.line})`);
-      styles.push(ColorUtils.locationStyle);
-    }
-
-    // 消息本体
-    fmtParts.push(`%c${entry.message}`);
+  if (entry.message) {
+    formatParts.push('%c');
     styles.push(ColorUtils.getMessageStyle(entry.level));
-
-    // 附加数据（不加 %c，直接追加到 console 参数）
-    const fmtStr = fmtParts.join(' ');
-
-    if (entry.data !== undefined) {
-      return [fmtStr, ...styles, entry.data];
-    }
-
-    return [fmtStr, ...styles];
   }
 
-  // ─── 私有辅助 ────────────────────────────────────────────
+  const parts: unknown[] = [formatParts.join(' '), ...styles];
+  if (entry.message) parts.push(entry.message);
+  if (entry.data?.length) parts.push(...entry.data);
 
-  private buildPlainText(entry: LogEntry, includeTimestamp = true): string {
-    const { format } = this.settings;
-    const parts: string[] = [];
+  return parts;
+}
 
-    if (includeTimestamp) {
-      parts.push(`[${formatTimestamp(entry.timestamp, format.timestampFormat)}]`);
-    }
+// ─── 私有辅助 ──────────────────────────────────────────────
 
-    if (format.includeName && entry.name) parts.push(`[${entry.name}]`);
+function formatLocation(entry: LogEntry, settings: FormatterSettings): string | undefined {
+  if (!settings.includeStack || !entry.file) return undefined;
+  return entry.line ? `(${entry.file}:${entry.line})` : `(${entry.file})`;
+}
 
-    parts.push(entry.level.toUpperCase().padEnd(5));
+function buildPlainText(entry: LogEntry, settings: FormatterSettings): string {
+  const parts: string[] = [];
 
-    if (format.includeStack && entry.file && entry.line) {
-      parts.push(`(${entry.file}:${entry.line})`);
-    }
-
-    parts.push(entry.message);
-
-    if (entry.data !== undefined) parts.push(this.safeStringify(entry.data));
-
-    return parts.join(' ');
+  if (settings.timestamp) {
+    parts.push(
+      `[${formatTimestamp(entry.timestamp, settings.timestampFormat, settings.timeZone)}]`
+    );
   }
 
-  /** 安全 JSON 序列化，处理循环引用及 Error 对象的不可枚举属性 */
-  private safeStringify(obj: unknown): string {
-    if (obj === null || typeof obj !== 'object') return String(obj);
+  if (settings.includeName && entry.name) parts.push(`[${entry.name}]`);
 
-    // Error 的 message/name/stack 均为不可枚举属性，JSON.stringify 会返回 {}
-    if (obj instanceof Error) return `[${obj.name}: ${obj.message}]`;
+  parts.push(entry.level.toUpperCase().padEnd(5));
 
+  const location = formatLocation(entry, settings);
+  if (location) parts.push(location);
+
+  if (entry.message) parts.push(entry.message);
+
+  for (const item of entry.data ?? []) parts.push(safeStringify(item));
+
+  return parts.join(' ');
+}
+
+/** console 的格式串会把 `%` 当占位符；库自己生成的内容需要转义 */
+function escapePlaceholders(value: string): string {
+  return value.includes('%') ? value.replace(/%/g, '%%') : value;
+}
+
+/**
+ * 安全字符串化
+ * @remarks
+ * 常见路径直接走原生 `JSON.stringify`（比逐节点 replacer 快，也不分配 WeakSet）；
+ * 只有循环引用 / BigInt 等会抛错的情况才退到带保护的第二遍。
+ * Error 的 name/message/stack 是不可枚举属性，需要单独处理。
+ */
+export function safeStringify(value: unknown): string {
+  if (value === undefined) return 'undefined';
+  if (value === null) return 'null';
+  if (value instanceof Error) return `[${value.name}: ${value.message}]`;
+  if (typeof value === 'bigint') return `${value.toString()}n`;
+  if (typeof value !== 'object') {
     try {
-      const seen = new WeakSet<object>();
-      return JSON.stringify(
-        obj,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (_key: string, value: any) => {
-          if (value instanceof Error) return `[${value.name}: ${value.message}]`;
-          if (typeof value === 'object' && value !== null) {
-            if (seen.has(value)) return '[Circular]';
-            seen.add(value);
-          }
-          return value;
-        }
-      );
+      return String(value);
     } catch {
-      try {
-        return String(obj);
-      } catch {
-        return '[Unable to serialize]';
+      return '[Unserializable]';
+    }
+  }
+
+  try {
+    const json = JSON.stringify(value);
+    if (typeof json === 'string') return json;
+  } catch {
+    /* 循环引用 / BigInt 等，走下面的安全路径 */
+  }
+
+  try {
+    const seen = new WeakSet<object>();
+    const json = JSON.stringify(value, (_key: string, item: unknown) => {
+      if (typeof item === 'bigint') return `${item.toString()}n`;
+      if (item instanceof Error) return `[${item.name}: ${item.message}]`;
+      if (typeof item === 'object' && item !== null) {
+        if (seen.has(item)) return '[Circular]';
+        seen.add(item);
       }
+      return item;
+    });
+    return typeof json === 'string' ? json : String(value);
+  } catch {
+    try {
+      return String(value);
+    } catch {
+      return '[Unserializable]';
     }
   }
 }

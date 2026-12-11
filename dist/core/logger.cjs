@@ -3,41 +3,73 @@
 var callerInfo = require('../utils/caller-info.cjs');
 var formatter = require('../utils/formatter.cjs');
 
+const LEVEL_PRIORITY = {
+    debug: 0,
+    info: 1,
+    warn: 2,
+    error: 3,
+    silent: 999,
+};
+/**
+ * Logger.log → info/warn/error/debug 的帧数
+ * @remarks 1 = getCallerInfo 自身，2 = log，3 = 对外的级别方法，之后才是用户代码。
+ */
+const LOGGER_SKIP_FRAMES = 3;
+/** 浏览器主线程才有 CSS 控制台样式；Node / Worker 里 `%c` 只会输出垃圾字符 */
+const DEFAULT_CONSOLE_COLORS = typeof window !== 'undefined' && typeof window.document !== 'undefined';
+const hasOwn = (target, key) => Object.prototype.hasOwnProperty.call(target, key);
+function normalizeLevel(value) {
+    if (typeof value !== 'string')
+        return undefined;
+    const level = value.toLowerCase();
+    return hasOwn(LEVEL_PRIORITY, level) ? level : undefined;
+}
+function toError(value) {
+    return value instanceof Error ? value : new Error(String(value));
+}
+function warnInvalidLevel(value) {
+    if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+        console.warn(`[lite-log] Unknown log level "${String(value)}" — expected debug | info | warn | error | silent.`);
+    }
+}
 /**
  * 日志器主类
  * @remarks
- * 扁平结构，无继承。支持多级别日志、浏览器彩色控制台输出、事件钩子与子 Logger。
+ * 扁平结构，无继承。支持多级别日志、浏览器彩色控制台输出、事件钩子、子 Logger 与自定义 sink。
+ *
+ * 配置采用“沿父链实时解析”：子 Logger 只保存自己的覆盖项，
+ * 因此父级 `setLevel()` / `updateConfig({ console: { enabled: false } })`
+ * 会立即作用于整棵树，而不是只影响创建时刻的快照。
  */
 class Logger {
-    constructor(options = {}, deps) {
-        var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _m, _o, _p, _q, _r;
+    constructor(options = {}, parent) {
+        this.consoleOverride = {};
+        this.formatOverride = {};
         this.errorHandling = {};
         this.eventHandlers = new Map();
-        this.levelPriority = {
-            debug: 0,
-            info: 1,
-            warn: 2,
-            error: 3,
-            silent: 999,
-        };
-        this.level = (_a = options.level) !== null && _a !== void 0 ? _a : 'info';
+        this.sinks = [];
+        this.callerInfoHelper = new callerInfo.CallerInfoHelper();
+        this.parent = parent;
         this.name = options.name;
-        this.consoleEnabled = (_c = (_b = options.console) === null || _b === void 0 ? void 0 : _b.enabled) !== null && _c !== void 0 ? _c : true;
-        this.callerInfoHelper = (_d = deps === null || deps === void 0 ? void 0 : deps.callerInfoHelper) !== null && _d !== void 0 ? _d : new callerInfo.CallerInfoHelper();
-        this.formatter =
-            (_e = deps === null || deps === void 0 ? void 0 : deps.formatter) !== null && _e !== void 0 ? _e : new formatter.LogFormatter({
-                consoleColors: (_g = (_f = options.console) === null || _f === void 0 ? void 0 : _f.colors) !== null && _g !== void 0 ? _g : true,
-                consoleTimestamp: (_j = (_h = options.console) === null || _h === void 0 ? void 0 : _h.timestamp) !== null && _j !== void 0 ? _j : true,
-                onError: (e, ctx) => this.callOnError(e, ctx),
-                format: {
-                    timestampFormat: (_l = (_k = options.format) === null || _k === void 0 ? void 0 : _k.timestampFormat) !== null && _l !== void 0 ? _l : 'time',
-                    formatter: (_m = options.format) === null || _m === void 0 ? void 0 : _m.formatter,
-                    includeStack: (_p = (_o = options.format) === null || _o === void 0 ? void 0 : _o.includeStack) !== null && _p !== void 0 ? _p : true,
-                    includeName: (_r = (_q = options.format) === null || _q === void 0 ? void 0 : _q.includeName) !== null && _r !== void 0 ? _r : true,
-                },
-            });
+        if (options.level !== undefined) {
+            const level = normalizeLevel(options.level);
+            if (level)
+                this.levelOverride = level;
+            else
+                warnInvalidLevel(options.level);
+        }
+        if (options.console)
+            this.applyConsoleOptions(options.console);
+        if (options.format)
+            this.configureFormat(options.format);
         if (options.errorHandling)
             this.configureErrorHandling(options.errorHandling);
+        if (options.sinks) {
+            for (const sink of options.sinks) {
+                if (typeof sink === 'function')
+                    this.sinks.push(sink);
+            }
+        }
     }
     // ─── 核心日志方法 ─────────────────────────────────────────
     debug(...args) {
@@ -53,85 +85,194 @@ class Logger {
         this.log('error', ...args);
     }
     // ─── 等级控制 ─────────────────────────────────────────────
+    /**
+     * 设置日志等级
+     * @remarks 非法值会被忽略（保留原等级）并输出一次警告，避免 `process.env.LOG_LEVEL`
+     * 这类拼写错误导致“线上一条日志都没有”。
+     */
     setLevel(level) {
-        const old = this.level;
-        this.level = level;
-        this.emitEvent('levelChange', `日志等级已从 ${old} 更改为 ${level}`, {
-            oldLevel: old,
-            newLevel: level,
+        const normalized = normalizeLevel(level);
+        if (!normalized) {
+            warnInvalidLevel(level);
+            return;
+        }
+        const previous = this.resolveLevel();
+        if (previous === normalized)
+            return;
+        this.levelOverride = normalized;
+        this.emitEvent('levelChange', `Log level changed from ${previous} to ${normalized}`, {
+            oldLevel: previous,
+            newLevel: normalized,
         });
     }
+    /** 获取当前生效的日志等级（含父级继承） */
     getLevel() {
-        return this.level;
+        return this.resolveLevel();
+    }
+    /**
+     * 判断某个级别是否会被输出
+     * @remarks 热路径里用它先挡一层，连参数拼接都省掉：
+     * `if (log.isLevelEnabled('debug')) log.debug('...', hugeObj);`
+     */
+    isLevelEnabled(level) {
+        if (level === 'silent')
+            return false;
+        const priority = LEVEL_PRIORITY[level];
+        if (priority === undefined)
+            return false;
+        return priority >= LEVEL_PRIORITY[this.resolveLevel()];
     }
     // ─── 配置 ─────────────────────────────────────────────────
+    /** 更新格式化选项（支持部分更新；显式传 `undefined` 表示恢复默认值/清除） */
     configureFormat(options) {
-        this.formatter.updateFormat(options);
+        for (const key of Object.keys(options)) {
+            // 用 hasOwn 而不是 `!== undefined`：否则自定义 formatter 永远摘不掉
+            if (hasOwn(options, key))
+                this.setFormatOption(key, options[key]);
+        }
     }
+    setFormatOption(key, value) {
+        this.formatOverride[key] = value;
+    }
+    /** 更新错误处理（`onError: undefined` 表示本层不处理，也不继承父级） */
     configureErrorHandling(options) {
-        if (options.onError !== undefined)
+        if (hasOwn(options, 'onError'))
             this.errorHandling.onError = options.onError;
     }
+    /** 部分更新任意配置项 */
     updateConfig(options) {
-        var _a;
         if (options.level !== undefined)
             this.setLevel(options.level);
-        if (options.console !== undefined) {
-            this.consoleEnabled = (_a = options.console.enabled) !== null && _a !== void 0 ? _a : this.consoleEnabled;
-            if (options.console.colors !== undefined)
-                this.formatter.setConsoleColors(options.console.colors);
-            if (options.console.timestamp !== undefined)
-                this.formatter.setConsoleTimestamp(options.console.timestamp);
-        }
+        if (options.console)
+            this.applyConsoleOptions(options.console);
         if (options.format)
             this.configureFormat(options.format);
         if (options.errorHandling)
             this.configureErrorHandling(options.errorHandling);
+        if (options.sinks) {
+            for (const sink of options.sinks) {
+                if (typeof sink === 'function')
+                    this.sinks.push(sink);
+            }
+        }
+        // name 仅在构造时确定：它会影响 child() 的前缀，运行时改名会让已存在的子 logger 错位
     }
     // ─── 事件 ────────────────────────────────────────────────
     on(type, handler) {
-        if (!this.eventHandlers.has(type))
-            this.eventHandlers.set(type, []);
-        this.eventHandlers.get(type).push(handler);
+        const handlers = this.eventHandlers.get(type);
+        if (!handlers) {
+            this.eventHandlers.set(type, [handler]);
+            return;
+        }
+        // 重复注册同一个 handler 会触发两次，通常是笔误
+        if (!handlers.includes(handler))
+            handlers.push(handler);
     }
     off(type, handler) {
         const handlers = this.eventHandlers.get(type);
         if (!handlers)
             return;
-        const i = handlers.indexOf(handler);
-        if (i > -1)
-            handlers.splice(i, 1);
+        const next = handlers.filter((candidate) => candidate !== handler);
+        if (next.length)
+            this.eventHandlers.set(type, next);
+        else
+            this.eventHandlers.delete(type);
+    }
+    // ─── 日志出口 ─────────────────────────────────────────────
+    /**
+     * 注册日志出口（上报、缓冲、脱敏……）
+     * @returns 取消注册的函数
+     * @remarks 父级注册的 sink 同时接收子 logger 的日志；sink 抛错不会影响其他 sink。
+     */
+    addSink(sink) {
+        this.sinks.push(sink);
+        return () => {
+            const index = this.sinks.indexOf(sink);
+            if (index > -1)
+                this.sinks.splice(index, 1);
+        };
+    }
+    /** 把一条日志渲染为纯文本（与 console 纯文本模式一致，供 sink 复用） */
+    formatEntry(entry) {
+        const format = this.resolveFormat();
+        const custom = this.runCustomFormatter(entry, format);
+        if (custom !== undefined)
+            return custom;
+        return formatter.formatMessage(entry, this.toFormatterSettings(format));
     }
     // ─── 子 Logger ───────────────────────────────────────────
+    /**
+     * 创建命名空间子 logger
+     * @remarks 只保存显式覆盖项；父级后续的等级/console/format 变更会实时生效。
+     */
     child(name, options) {
-        var _a, _b, _c, _d, _e, _f, _g, _h;
-        const format = this.formatter.getFormatSettings();
-        return new Logger({
-            level: (_a = options === null || options === void 0 ? void 0 : options.level) !== null && _a !== void 0 ? _a : this.level,
+        const childOptions = {
             name: this.name ? `${this.name}:${name}` : name,
-            console: {
-                enabled: (_c = (_b = options === null || options === void 0 ? void 0 : options.console) === null || _b === void 0 ? void 0 : _b.enabled) !== null && _c !== void 0 ? _c : this.consoleEnabled,
-                colors: (_e = (_d = options === null || options === void 0 ? void 0 : options.console) === null || _d === void 0 ? void 0 : _d.colors) !== null && _e !== void 0 ? _e : this.formatter.consoleColors,
-                timestamp: (_g = (_f = options === null || options === void 0 ? void 0 : options.console) === null || _f === void 0 ? void 0 : _f.timestamp) !== null && _g !== void 0 ? _g : this.formatter.consoleTimestamp,
-            },
-            // 合并父级格式，避免子 Logger 的 `{ format: { includeStack: false } }` 丢失父级自定义 formatter
-            format: (options === null || options === void 0 ? void 0 : options.format) ? { ...format, ...options.format } : { ...format },
-            errorHandling: (_h = options === null || options === void 0 ? void 0 : options.errorHandling) !== null && _h !== void 0 ? _h : { ...this.errorHandling },
-        });
+        };
+        if ((options === null || options === void 0 ? void 0 : options.level) !== undefined)
+            childOptions.level = options.level;
+        if (options === null || options === void 0 ? void 0 : options.console)
+            childOptions.console = options.console;
+        if (options === null || options === void 0 ? void 0 : options.format)
+            childOptions.format = options.format;
+        if (options === null || options === void 0 ? void 0 : options.errorHandling)
+            childOptions.errorHandling = options.errorHandling;
+        if (options === null || options === void 0 ? void 0 : options.sinks)
+            childOptions.sinks = [...options.sinks];
+        return new Logger(childOptions, this);
     }
     // ─── 内部实现 ────────────────────────────────────────────
-    callOnError(error, context) {
-        if (this.errorHandling.onError) {
-            try {
-                this.errorHandling.onError(error, context);
-            }
-            catch (_a) {
-                /* 防止递归 */
-            }
-        }
+    applyConsoleOptions(options) {
+        if (options.enabled !== undefined)
+            this.consoleOverride.enabled = options.enabled;
+        if (options.colors !== undefined)
+            this.consoleOverride.colors = options.colors;
+        if (options.timestamp !== undefined)
+            this.consoleOverride.timestamp = options.timestamp;
     }
-    shouldLog(level) {
-        return this.levelPriority[level] >= this.levelPriority[this.level];
+    resolveLevel() {
+        var _a, _b, _c;
+        return (_c = (_a = this.levelOverride) !== null && _a !== void 0 ? _a : (_b = this.parent) === null || _b === void 0 ? void 0 : _b.resolveLevel()) !== null && _c !== void 0 ? _c : 'info';
+    }
+    resolveConsole(key) {
+        if (hasOwn(this.consoleOverride, key))
+            return this.consoleOverride[key];
+        if (this.parent)
+            return this.parent.resolveConsole(key);
+        return key === 'enabled' ? true : key === 'colors' ? DEFAULT_CONSOLE_COLORS : true;
+    }
+    resolveFormatOption(key) {
+        var _a;
+        if (hasOwn(this.formatOverride, key))
+            return this.formatOverride[key];
+        return (_a = this.parent) === null || _a === void 0 ? void 0 : _a.resolveFormatOption(key);
+    }
+    resolveFormat() {
+        var _a, _b, _c, _d;
+        return {
+            timestampFormat: (_a = this.resolveFormatOption('timestampFormat')) !== null && _a !== void 0 ? _a : 'time',
+            timeZone: (_b = this.resolveFormatOption('timeZone')) !== null && _b !== void 0 ? _b : 'local',
+            includeStack: (_c = this.resolveFormatOption('includeStack')) !== null && _c !== void 0 ? _c : true,
+            includeName: (_d = this.resolveFormatOption('includeName')) !== null && _d !== void 0 ? _d : true,
+            formatter: this.resolveFormatOption('formatter'),
+        };
+    }
+    resolveOnError() {
+        var _a;
+        if (hasOwn(this.errorHandling, 'onError'))
+            return this.errorHandling.onError;
+        return (_a = this.parent) === null || _a === void 0 ? void 0 : _a.resolveOnError();
+    }
+    callOnError(error, context) {
+        const handler = this.resolveOnError();
+        if (!handler)
+            return;
+        try {
+            handler(error, context);
+        }
+        catch (_a) {
+            /* 防止错误处理本身再次抛错造成递归 */
+        }
     }
     emitEvent(type, message, data) {
         const handlers = this.eventHandlers.get(type);
@@ -143,17 +284,40 @@ class Logger {
             data,
             timestamp: new Date().toISOString(),
         };
-        for (const h of handlers) {
+        for (const handler of [...handlers]) {
             try {
-                h(event);
+                handler(event);
             }
-            catch (e) {
-                this.callOnError(e instanceof Error ? e : new Error(String(e)), 'eventHandler');
+            catch (error) {
+                this.callOnError(toError(error), 'eventHandler');
             }
         }
     }
-    createLogEntry(level, message, data, callerInfo) {
-        const { file, line } = callerInfo !== null && callerInfo !== void 0 ? callerInfo : {};
+    log(level, ...args) {
+        if (!this.isLevelEnabled(level))
+            return;
+        let message = '';
+        let data;
+        if (args.length > 0) {
+            const first = args[0];
+            if (typeof first === 'string') {
+                message = first;
+                if (args.length > 1)
+                    data = args.slice(1);
+            }
+            else if (first instanceof Error) {
+                message = first.message || String(first);
+                // 传 Error 对象本身而不是 message，console 里才能展开原始堆栈
+                data = args;
+            }
+            else {
+                data = args;
+            }
+        }
+        const format = this.resolveFormat();
+        const caller = format.includeStack
+            ? this.callerInfoHelper.getCallerInfo(LOGGER_SKIP_FRAMES)
+            : undefined;
         const entry = {
             level,
             message,
@@ -162,46 +326,83 @@ class Logger {
         };
         if (this.name)
             entry.name = this.name;
-        if (file)
-            entry.file = file;
-        if (line)
-            entry.line = line;
-        return entry;
+        if (caller === null || caller === void 0 ? void 0 : caller.file)
+            entry.file = caller.file;
+        if (caller === null || caller === void 0 ? void 0 : caller.line)
+            entry.line = caller.line;
+        if (this.resolveConsole('enabled'))
+            this.writeToConsole(entry, format);
+        this.deliverToSinks(entry);
     }
-    writeToConsole(entry) {
-        if (!this.consoleEnabled)
+    writeToConsole(entry, format) {
+        var _a;
+        if (typeof console === 'undefined')
             return;
-        const parts = this.formatter.formatConsoleMessage(entry);
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const fn = entry.level === 'error' ? console.error : entry.level === 'warn' ? console.warn : console.log;
-        fn(...parts);
-    }
-    log(level, ...args) {
-        if (!this.shouldLog(level))
-            return;
-        let message;
-        let data;
-        if (args.length === 0) {
-            message = '';
-            data = undefined;
-        }
-        else if (typeof args[0] === 'string') {
-            message = args[0];
-            data = args.length === 2 ? args[1] : args.length > 2 ? args.slice(1) : undefined;
-        }
-        else if (args[0] instanceof Error) {
-            message = args[0].message || String(args[0]);
-            data = args.length > 1 ? { error: args[0], additionalData: args.slice(1) } : args[0];
+        let parts;
+        const custom = this.runCustomFormatter(entry, format);
+        if (custom !== undefined) {
+            parts = [custom];
         }
         else {
-            message = '';
-            data = args.length === 1 ? args[0] : args;
+            parts = formatter.formatConsoleMessage(entry, this.toFormatterSettings(format));
         }
-        const includeStack = this.formatter.getFormatSettings().includeStack;
-        const callerInfo = includeStack ? this.callerInfoHelper.getCallerInfo() : undefined;
-        const entry = this.createLogEntry(level, message, data, callerInfo);
-        this.writeToConsole(entry);
+        // debug 走 console.debug：DevTools 里可以单独过滤 verbose 输出
+        const method = entry.level === 'error'
+            ? console.error
+            : entry.level === 'warn'
+                ? console.warn
+                : entry.level === 'debug'
+                    ? ((_a = console.debug) !== null && _a !== void 0 ? _a : console.log)
+                    : console.log;
+        if (typeof method === 'function')
+            method(...parts);
+    }
+    /** 自定义 formatter 优先；抛错时回退默认格式并经 onError 上报 */
+    runCustomFormatter(entry, format) {
+        const formatter = format.formatter;
+        if (!formatter)
+            return undefined;
+        try {
+            return formatter(entry);
+        }
+        catch (error) {
+            this.callOnError(toError(error), 'formatter');
+            return undefined;
+        }
+    }
+    toFormatterSettings(format) {
+        return {
+            colors: this.resolveConsole('colors') === true,
+            timestamp: this.resolveConsole('timestamp') !== false,
+            timestampFormat: format.timestampFormat,
+            timeZone: format.timeZone,
+            includeStack: format.includeStack,
+            includeName: format.includeName,
+        };
+    }
+    deliverToSinks(entry) {
+        // 只有链上存在 sink 时才收集，避免每条日志都分配数组
+        const chain = this.sinks.length > 0 ? [this] : [];
+        let node = this.parent;
+        while (node) {
+            if (node.sinks.length > 0)
+                chain.unshift(node);
+            node = node.parent;
+        }
+        if (chain.length === 0)
+            return;
+        for (const owner of chain) {
+            for (const sink of owner.sinks) {
+                try {
+                    sink(entry);
+                }
+                catch (error) {
+                    this.callOnError(toError(error), 'sink');
+                }
+            }
+        }
     }
 }
 
 exports.Logger = Logger;
+//# sourceMappingURL=logger.cjs.map

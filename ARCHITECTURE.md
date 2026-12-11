@@ -1,4 +1,4 @@
-# Architecture / 架构图
+# Architecture / 架构说明
 
 [English](#architecture-overview) | [中文](#架构说明)
 
@@ -6,222 +6,222 @@
 
 ## 架构说明
 
-### 整体分层
+### 分层
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                        Public API                           │
-│              import logger from '@chaeco/lite-log'          │
-│              import { Logger } from '@chaeco/lite-log'      │
-└──────────────────────────┬──────────────────────────────────┘
-                           │
-┌──────────────────────────▼──────────────────────────────────┐
-│                      src/index.ts                           │
-│          默认 logger 实例 + 公共类型 & 类的再导出             │
-└──────────────────────────┬──────────────────────────────────┘
-                           │
-          ┌────────────────┴────────────────┐
-          │                                 │
-┌─────────▼────────┐             ┌──────────▼──────────┐
-│  core/logger.ts  │             │   core/types.ts      │
-│                  │             │                      │
-│  class Logger    │◄────────────│  LogLevel            │
-│  ─────────────   │  uses       │  LoggerOptions       │
-│  debug()         │             │  ConsoleOptions      │
-│  info()          │             │  FormatOptions       │
-│  warn()          │             │  ErrorHandlingOptions│
-│  error()         │             │  LogEntry            │
-│  setLevel()      │             │  LoggerEvent         │
-│  getLevel()      │             └──────────────────────┘
-│  child()         │
-│  on() / off()    │
-│  updateConfig()  │
-│  configureFormat()│
-└────────┬─────────┘
-         │ uses
-    ┌────┴──────────────────────────┐
-    │                               │
-┌───▼──────────────────┐  ┌────────▼───────────────┐
-│ utils/caller-info.ts │  │  utils/formatter.ts     │
-│                      │  │                         │
-│ class CallerInfoHelper│  │  class LogFormatter     │
-│ ──────────────────── │  │  ──────────────────     │
-│ getCallerInfo()      │  │  formatMessage()        │
-│                      │  │  formatConsoleMessage() │
-│ • Error 堆栈解析      │  │  updateFormat()         │
-│ • 53-bit LRU 缓存    │  │                         │
-│ • 浏览器 URL 路径简化 │  │  • 纯文本格式           │
-└──────────────────────┘  │  • %c 彩色格式串        │
-                          │  • 自定义 formatter 优先 │
-                          └────────────┬────────────┘
-                                       │ uses
-                          ┌────────────▼────────────┐
-                          │  utils/color-utils.ts   │
-                          │                         │
-                          │  class ColorUtils       │
-                          │  ─────────────────      │
-                          │  getLevelStyle()        │
-                          │  getMessageStyle()      │
-                          │  timestampStyle         │
-                          │  nameStyle              │
-                          │  locationStyle          │
-                          │                         │
-                          │  • 日志级别与消息 CSS   │
-                          │  • 时间戳、名称等样式   │
-                          └─────────────────────────┘
+src/index.ts                公共出口：默认 logger + 类型再导出
+├── core/logger.ts          Logger：唯一的配置持有者 + 日志管线
+│   ├── utils/caller-info.ts    调用位置解析（确定性帧跳过 / 有界解析 / LRU）
+│   ├── utils/formatter.ts      无状态格式化（控制台参数 / 纯文本）
+│   └── utils/color-utils.ts    %c CSS 颜色常量
+└── core/types.ts           公共类型（LogLevel / LogMethod / LogEntry / LogSink …）
 ```
+
+依赖方向只有一条：`logger → utils`。utils 不反向依赖 logger，因此可以单独测试（包括用伪造堆栈验证帧过滤）。
+
+### 配置模型：只有一个配置持有者
+
+配置不再由 Logger 和 Formatter 各持一半。`Logger` 保存自己的**覆盖项**，读取时沿父链解析：
+
+```
+child.level        → 自身 level        → 父级 level        → 'info'
+child.console      → 自身 console 覆盖 → 父级 console 覆盖 → 环境默认值
+child.format       → 自身 format 覆盖  → 父级 format 覆盖  → 内置默认值
+child.onError      → 自身 onError      → 父级 onError      → 无
+```
+
+因此 `child()` 不复制配置快照：父级 `setLevel()` / `updateConfig({ console })` / `configureFormat()` 会实时作用于整棵子树；子级显式传入的覆盖项固定在该子级上。format 选项按 key 解析，所以"只覆盖颜色、其余继承"是成立的。
 
 ### 日志调用流程
 
 ```
-调用方代码
-    │
-    │ log.info('message', data)
-    ▼
-Logger.log(level, ...args)
-    │
-    ├─► shouldLog(level)  ──► 不满足等级 ──► 丢弃
-    │
-    ▼ 满足等级
-CallerInfoHelper.getCallerInfo()
-    │  解析 Error 堆栈，提取 file + line
-    │  命中缓存则直接返回
-    ▼
-Logger.createLogEntry()
-    │  构造 LogEntry { level, message, timestamp, name, file, line, data }
-    ▼
-LogFormatter.formatConsoleMessage(entry)
-    │
-    ├── 启用自定义 formatter → formatter(entry) → string[]
-    │
-    ├── 无色模式 → buildPlainText() → string[]
-    │
-    └── 彩色模式 → 构建 %c 格式串 → [ fmtStr, ...cssStyles, ?data ]
-                        │
-                        └── ColorUtils 提供 CSS 常量
-    ▼
-console.log / console.warn / console.error (...parts)
-    │
-    ▼
-浏览器 DevTools 彩色输出
+用户代码
+  │
+  │ logger.info('message', a, b)
+  ▼
+Logger.log('info', ...)
+  │
+  ├─ 1. isLevelEnabled('info') ──► 低于阈值直接返回（~0.05 µs，不处理参数）
+  │
+  ├─ 2. 参数归一
+  │       message = 第一个字符串参数（或 Error.message）
+  │       data    = 其余参数组成的数组（始终是数组）
+  │
+  ├─ 3. 调用位置（includeStack 为 true 时）
+  │       CallerInfoHelper.getCallerInfo(3)
+  │       · 固定跳过 getCallerInfo / log / info 三帧
+  │       · 只解析目标帧附近的行（有界），LRU 缓存
+  │       · V8 上临时降低 Error.stackTraceLimit（立即还原、只降不升）
+  │
+  ├─ 4. 构造 LogEntry { level, message, timestamp, name, file?, line?, data? }
+  │       timestamp 始终是 UTC ISO 字符串；展示时按 format.timeZone 转换
+  │
+  ├─ 5. 控制台（console.enabled）
+  │       自定义 formatter 优先 → 抛错则 onError('formatter') + 回退默认格式
+  │       否则 formatConsoleMessage(entry, settings)
+  │         ├── 无彩色：buildPlainText() → [string]
+  │         └── 彩色：  [ '%c…' 格式串, ...样式, message, ...data ]
+  │                      消息与数据不参与格式串拼接，% 不会被 console 解释
+  │
+  └─ 6. Sink（父链上通过 addSink 注册的所有 sink）
+          逐个 try/catch，抛错走 onError('sink')，不影响其它 sink
 ```
 
-### 子 Logger 继承关系
+### 调用位置解析
+
+```
+getCallerInfo(skipFrames)
+  ├─ 帧数是确定的：Logger 固定传 3，不按方法名匹配（用户函数叫 log/error 也不会错位）
+  ├─ 缓存键 = skip + 目标帧所在的前缀行（有界）
+  ├─ 只有“目标帧恰好落在理论位置”时才写缓存
+  │     被 node_modules / node:internal 过滤过 → 不缓存（避免跨调用点污染）
+  ├─ 目标帧缺位置信息时才向后扫描有限帧数
+  └─ 路径处理：C:\… 原样保留；file:// 还原为文件路径；http(s):// 只保留 pathname
+```
+
+### 子 Logger
 
 ```
 new Logger({ name: 'app', level: 'info' })
-          │
-          │ .child('payment')
-          ▼
-Logger { name: 'app:payment', level: 'info' }   ← 继承父级 console/format 配置
-          │
-          │ .child('stripe')
-          ▼
-Logger { name: 'app:payment:stripe', level: 'info' }
+  │
+  ├─ .child('payment')            → name: 'app:payment'，无覆盖项
+  │     父级 setLevel('debug')     → 子级实时变为 debug
+  │
+  └─ .child('payment', { level: 'error' })
+        显式覆盖固定在该子级；父级后续变更不再影响它
 ```
 
 ### 构建产物
 
 ```
 dist/
-├── index.js          ESM (import)
-├── index.cjs         CommonJS (require)
-├── index.umd.js      UMD (script 标签 / CDN)  window.LiteLog
-└── index.d.ts        TypeScript 类型声明（rollup-plugin-dts 合并）
+├── index.js          ESM（preserveModules，含 sourcemap）
+├── index.cjs         CommonJS（preserveModules，含 sourcemap）
+├── index.umd.js      UMD（已压缩，script 标签 / CDN）→ window.LiteLog
+├── index.d.ts        ESM 类型声明
+├── index.d.cts       CJS 类型声明（node16 的 require 侧）
+└── **/*.js.map       sourcemap
 ```
+
+`package.json` 用条件导出分别指向 `import` / `require` 的类型与实现；`unpkg` / `jsdelivr` 指向 UMD，`browser` 指向 ESM。
+
+### 质量门槛
+
+- `npm test` — 单元测试（含公共入口、伪造堆栈的帧过滤、文档一致性）
+- `npm run typecheck` — `src` + `tests` 都检查
+- `npm run lint` / `npm run format:check`
+- `npx publint` — package exports 校验
+- CI 构建后 `git status --porcelain dist` 必须为空 —— 提交的产物必须与源码一致
 
 ---
 
 ## Architecture Overview
 
-### Layered Structure
+### Layers
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                        Public API                           │
-│              import logger from '@chaeco/lite-log'          │
-│              import { Logger } from '@chaeco/lite-log'      │
-└──────────────────────────┬──────────────────────────────────┘
-                           │
-┌──────────────────────────▼──────────────────────────────────┐
-│                      src/index.ts                           │
-│          default logger instance + re-exports               │
-└──────────────────────────┬──────────────────────────────────┘
-                           │
-          ┌────────────────┴────────────────┐
-          │                                 │
-┌─────────▼────────┐             ┌──────────▼──────────┐
-│  core/logger.ts  │             │   core/types.ts      │
-│                  │◄────────────│  All type definitions│
-│  class Logger    │  uses       └──────────────────────┘
-│  (flat, no inh.) │
-└────────┬─────────┘
-         │ uses
-    ┌────┴──────────────────────────┐
-    │                               │
-┌───▼──────────────────┐  ┌────────▼───────────────┐
-│ utils/caller-info.ts │  │  utils/formatter.ts     │
-│                      │  │                         │
-│ Error stack parser   │  │  Plain text & %c colour │
-│ LRU cache (53-bit)   │  │  format builder         │
-│ Browser URL trimming │  └────────────┬────────────┘
-└──────────────────────┘               │ uses
-                          ┌────────────▼────────────┐
-                          │  utils/color-utils.ts   │
-                          │  CSS colour constants   │
-                          └─────────────────────────┘
+src/index.ts                Public entry: default logger + type re-exports
+├── core/logger.ts          Logger: single config owner + log pipeline
+│   ├── utils/caller-info.ts    Caller resolution (deterministic skip / bounded parse / LRU)
+│   ├── utils/formatter.ts      Stateless formatting (console args / plain text)
+│   └── utils/color-utils.ts    %c CSS colour constants
+└── core/types.ts           Public types (LogLevel / LogMethod / LogEntry / LogSink …)
 ```
 
-### Log Call Flow
+Dependencies point one way: `logger → utils`. Utils never import the logger, so they are testable in isolation (including fabricated stacks for frame filtering).
+
+### Config model: a single owner
+
+Config is no longer split between `Logger` and `LogFormatter`. `Logger` stores its own **overrides** and resolves them through the parent chain:
+
+```
+child.level        → own level        → parent level        → 'info'
+child.console      → own console      → parent console      → environment default
+child.format       → own format       → parent format       → built-in default
+child.onError      → own onError      → parent onError      → none
+```
+
+`child()` therefore stores no config snapshot: `setLevel()` / `updateConfig({ console })` / `configureFormat()` on the parent apply to the whole tree immediately, while explicit child overrides stay pinned to that child. Format options resolve per key, so "override only colours, inherit the rest" works.
+
+### Log call flow
 
 ```
 User code
-    │
-    │ log.info('message', data)
-    ▼
-Logger.log(level, ...args)
-    │
-    ├─► shouldLog(level) ──► below threshold ──► discard
-    │
-    ▼ passes threshold
-CallerInfoHelper.getCallerInfo()
-    │  parse Error stack → file + line  (LRU cached)
-    ▼
-Logger.createLogEntry()
-    │  build LogEntry { level, message, timestamp, name, file, line, data }
-    ▼
-LogFormatter.formatConsoleMessage(entry)
-    │
-    ├── custom formatter enabled → formatter(entry) → string[]
-    ├── no-colour mode → buildPlainText() → string[]
-    └── colour mode → %c format string → [ fmtStr, ...cssStyles, ?data ]
-                           └── ColorUtils provides CSS constants
-    ▼
-console.log / console.warn / console.error (...parts)
-    ▼
-Browser DevTools colourised output
+  │
+  │ logger.info('message', a, b)
+  ▼
+Logger.log('info', ...)
+  │
+  ├─ 1. isLevelEnabled('info') ──► below threshold → return (~0.05 µs, args untouched)
+  │
+  ├─ 2. Argument normalisation
+  │       message = first string arg (or Error.message)
+  │       data    = array of the remaining args (always an array)
+  │
+  ├─ 3. Caller info (when includeStack is true)
+  │       CallerInfoHelper.getCallerInfo(3)
+  │       · skips getCallerInfo / log / info deterministically
+  │       · parses only the frames near the target (bounded), LRU cached
+  │       · lowers Error.stackTraceLimit on V8 (restored immediately, never raised)
+  │
+  ├─ 4. Build LogEntry { level, message, timestamp, name, file?, line?, data? }
+  │       timestamp is always a UTC ISO string; rendering honours format.timeZone
+  │
+  ├─ 5. Console (console.enabled)
+  │       custom formatter first → on throw: onError('formatter') + default format
+  │       otherwise formatConsoleMessage(entry, settings)
+  │         ├── plain:  buildPlainText() → [string]
+  │         └── colour: [ '%c…' format string, ...styles, message, ...data ]
+  │                      message/data are never spliced into the format string,
+  │                      so user % sequences are not interpreted by console
+  │
+  └─ 6. Sinks (everything registered via addSink on the parent chain)
+          each in try/catch; failures go to onError('sink') and never block others
 ```
 
-### Child Logger Inheritance
+### Caller resolution
+
+```
+getCallerInfo(skipFrames)
+  ├─ deterministic frame count: Logger always passes 3 (no method-name matching,
+  │     so user functions named log/error cannot shift attribution)
+  ├─ cache key = skip + the leading stack lines up to the target (bounded)
+  ├─ caches only when the target frame sits at its theoretical position
+  │     filtered frames (node_modules / node:internal) → not cached (no cross-site pollution)
+  ├─ scans a bounded number of extra frames only when the target lacks a position
+  └─ paths: C:\… untouched; file:// restored to a file path; http(s):// keeps pathname only
+```
+
+### Child loggers
 
 ```
 new Logger({ name: 'app', level: 'info' })
-          │
-          │ .child('payment')
-          ▼
-Logger { name: 'app:payment' }   ← inherits console/format config
-          │
-          │ .child('stripe')
-          ▼
-Logger { name: 'app:payment:stripe' }
+  │
+  ├─ .child('payment')            → name: 'app:payment', no overrides
+  │     parent.setLevel('debug')   → child follows immediately
+  │
+  └─ .child('payment', { level: 'error' })
+        the override is pinned to that child; later parent changes do not apply
 ```
 
-### Build Outputs
+### Build outputs
 
 ```
 dist/
-├── index.js          ESM  (import)
-├── index.cjs         CommonJS  (require)
-├── index.umd.js      UMD  (script tag / CDN)  window.LiteLog
-└── index.d.ts        TypeScript declarations  (merged by rollup-plugin-dts)
+├── index.js          ESM (preserveModules, sourcemapped)
+├── index.cjs         CommonJS (preserveModules, sourcemapped)
+├── index.umd.js      UMD (minified, script tag / CDN) → window.LiteLog
+├── index.d.ts        ESM type declarations
+├── index.d.cts       CJS type declarations (for node16 `require`)
+└── **/*.js.map       sourcemaps
 ```
+
+`package.json` uses conditional exports to pair types and implementations for `import` / `require`; `unpkg` / `jsdelivr` point at the UMD bundle and `browser` at the ESM entry.
+
+### Quality gates
+
+- `npm test` — unit tests (public entry, fabricated-stack frame filtering, docs consistency)
+- `npm run typecheck` — checks `src` **and** `tests`
+- `npm run lint` / `npm run format:check`
+- `npx publint` — package export validation
+- After building, CI requires `git status --porcelain dist` to be empty — committed artifacts must match the source.
