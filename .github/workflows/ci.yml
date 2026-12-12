@@ -35,6 +35,9 @@ jobs:
       - name: Validate package exports
         run: npx --yes publint
 
+      - name: Check README contract
+        run: npm run docs:readme
+
   test:
     name: Tests (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest

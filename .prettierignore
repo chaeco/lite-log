@@ -5,3 +5,7 @@ coverage
 
 # npm 生成，格式化会让 diff 爆炸
 package-lock.json
+
+# 五个包共用同一份脚本；本仓库 semi: true，logger 是 semi: false，
+# 格式化就无法保持一致，因此跳过
+scripts/check-readme.mjs

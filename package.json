@@ -65,6 +65,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "docs:llms": "node scripts/build-llms.mjs",
+    "docs:readme": "node scripts/check-readme.mjs",
     "verify:pack": "npx --yes publint",
     "prepublishOnly": "npm run build"
   },
