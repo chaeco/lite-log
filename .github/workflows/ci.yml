@@ -38,6 +38,9 @@ jobs:
       - name: Check README contract
         run: npm run docs:readme
 
+      - name: Check llms-full.txt is fresh
+        run: npm run docs:llms:check
+
   test:
     name: Tests (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest

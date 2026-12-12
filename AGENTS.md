@@ -36,6 +36,7 @@ Dependency direction is one-way: `core/logger.ts` → `utils/*`. Utils never imp
 | `npm run verify:pack`                     | `publint`, validating `exports`, `types`, `main`, `module`, `browser`.                                |
 | `npm run docs:llms`                       | Regenerates `llms-full.txt`; deterministic — a second run produces an identical file.                 |
 | `npm run docs:readme`                     | Validates both READMEs against the shared five-package template (sections, table headers, parity).    |
+| `npm run docs:llms:check`                 | Exits 1 when `llms-full.txt` is stale (CI gate).                                                      |
 | `npm run format:check` / `npm run format` | Prettier check / rewrite.                                                                             |
 
 ## Conventions
