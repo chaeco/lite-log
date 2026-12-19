@@ -76,7 +76,7 @@ export interface LogEntry {
 
 /**
  * 日志出口：每条通过等级过滤的日志都会调用一次，与 console 是否启用无关
- * @remarks 抛出的异常会交给 `errorHandling.onError`（context 为 'sink'），不影响其他 sink。
+ * @remarks 同步抛错及返回的 Promise/thenable 拒绝均交给 `errorHandling.onError`（context 为 'sink'），不影响其他 sink。
  */
 export type LogSink = (entry: LogEntry) => void;
 
@@ -119,7 +119,7 @@ export interface FormatOptions {
   timeZone?: 'local' | 'utc';
   /**
    * 自定义格式化函数
-   * @remarks 传入 `undefined` 可清除已设置的自定义 formatter 并回到默认格式。
+   * @remarks 传入 `undefined` 清除本层覆盖，继续继承父级；没有上级时回到内置格式。
    */
   formatter?: (entry: LogEntry) => string;
   /** 是否包含调用栈信息，默认为 true */

@@ -1,8 +1,9 @@
 # @chaeco/lite-log
 
-lite-log is a browser-first logging library that writes leveled, timestamped, caller-located entries to the console and to sinks, with zero runtime dependencies.
+Use lite-log to send browser logs to the console and structured sinks with zero runtime dependencies. Each entry includes a level, a UTC timestamp and an optional call site.
 
 [![install via GitHub](https://img.shields.io/badge/install-github-4f46e5?logo=github)](https://github.com/chaeco/lite-log)
+[![npm version](https://img.shields.io/badge/version-0.0.13-blue.svg)](https://github.com/chaeco/lite-log/releases/tag/v0.0.13)
 [![CI](https://github.com/chaeco/lite-log/actions/workflows/ci.yml/badge.svg)](https://github.com/chaeco/lite-log/actions/workflows/ci.yml)
 [![npm bundle size](https://img.shields.io/bundlephobia/minzip/@chaeco/lite-log?color=06b6d4&label=minzipped)](https://bundlephobia.com/package/@chaeco/lite-log)
 [![license](https://img.shields.io/github/license/chaeco/lite-log?color=10b981)](./LICENSE)
@@ -13,65 +14,59 @@ lite-log is a browser-first logging library that writes leveled, timestamped, ca
 
 ## Install
 
+<details open>
+<summary>Install with npm</summary>
+
 ```bash
 npm install @chaeco/lite-log
 ```
 
-Script tag (UMD build, global `LiteLog`):
-
-```html
-<script src="https://unpkg.com/@chaeco/lite-log/dist/index.umd.js"></script>
-<script>
-  LiteLog.logger.info('hello');
-</script>
-```
+</details>
 
 ## Quick start
+
+<details open>
+<summary>Write your first log</summary>
 
 ```ts
 import logger from '@chaeco/lite-log';
 
 logger.info('App started');
-logger.warn('Slow response detected');
-logger.error('Request failed', new Error('timeout'));
-
-// An Error in first position becomes the message; the original stack stays in `data`
-logger.error(new Error('unexpected state'));
 ```
 
-Console output on a browser main thread (colour mode renders the same text through `%c` styles):
+Example output in a browser:
 
 ```text
 [11:04:05.678] [app] INFO  (src/App.tsx:12) App started
 ```
 
-The default instance is named `app` and runs at level `info`, so `debug()` is filtered out until the threshold is lowered:
+The default logger is named `app` and starts at `info`. For debug output, call `logger.setLevel('debug')` first.
 
-```ts
-import logger from '@chaeco/lite-log';
+</details>
 
-logger.debug('Fetched user', { userId: 123 }); // filtered: level is 'info'
-logger.setLevel('debug');
-logger.debug('Fetched user', { userId: 123 }); // emitted
+<details open>
+<summary><strong>Architecture</strong></summary>
+
+The logger checks the effective level before collecting caller information. Disabling console output does not disable sinks.
+
+```mermaid
+flowchart TD
+  Logger["Logger or child logger"] --> Level{"Level enabled?"}
+  Level -->|No| Skip["Skip without a LogEntry"]
+  Level -->|Yes| Entry["LogEntry with optional caller"]
+  Entry -->|if enabled| Format["Format for console"]
+  Format --> Output["console"]
+  Entry -->|raw entry| Sinks["Sinks from root to child"]
 ```
 
-A standalone logger with its own threshold and console options:
-
-```ts
-import { Logger } from '@chaeco/lite-log';
-
-const log = new Logger({
-  name: 'payment',
-  level: 'debug',
-  console: { colors: true, timestamp: true },
-});
-
-log.info('Payment request', { amount: 100 });
-```
+</details>
 
 ## API
 
-Import the default instance or the class with `import logger, { Logger } from '@chaeco/lite-log'`. This section documents the option interfaces first, then one section per public runtime export (the class, its methods, then the `logger` constant), then the remaining exported types. All members are synchronous; `getLevel()` is a call, not a getter.
+<details>
+<summary>Options, signatures and types</summary>
+
+Import `logger` for the default instance or `Logger` to create your own. All methods are synchronous.
 
 | Export                   | Kind     | Role                                                      |
 | ------------------------ | -------- | --------------------------------------------------------- |
@@ -267,7 +262,7 @@ logger.error(new Error('unexpected state')); // message: 'unexpected state'
 | ------- | ---------- | -------- | ------- | ---------------------------------------------------------------------------------- |
 | `level` | `LogLevel` | Yes      | —       | New threshold, applied to this logger and to descendants that have no own `level`. |
 
-**Returns** `void` — the new threshold is effective for the next call. Setting the value that is already effective is a no-op and emits no `levelChange` event.
+**Returns** `void`. The threshold applies to the next call. Setting the current effective level is a no-op: no `levelChange` event fires, and an inheriting child continues to follow its parent. To pin the same level, pass it when creating the child.
 
 **Throws** — never. A value outside the union (for example `'verbose'`) is rejected: the current level is kept and one `[lite-log] Unknown log level …` line is written to `console.warn`.
 
@@ -391,9 +386,9 @@ log.setLevel('debug'); // no listener left
 | ------ | --------- | -------- | ------- | ------------------------------------------ |
 | `sink` | `LogSink` | Yes      | —       | Receives one `LogEntry` per emitted entry. |
 
-**Returns** `() => void` — an unregister function; calling it twice is harmless.
+**Returns** `() => void`. Each registration is independent, even for the same function. Calling the returned function repeatedly removes only that registration.
 
-**Throws** — never. A sink that throws is reported as `onError(error, 'sink')` and the remaining sinks still run.
+**Throws** — never. A sink that throws or returns a rejected promise is reported as `onError(error, 'sink')` and the remaining sinks still run.
 
 ```ts
 import { Logger } from '@chaeco/lite-log';
@@ -568,9 +563,14 @@ Runtime comparison order: `debug` < `info` < `warn` < `error` < `silent`. Values
 
 `(event: LoggerEvent) => void` — listener signature accepted by `on()` and `off()`.
 
+</details>
+
 ## Behavior
 
-Every call to `debug()` / `info()` / `warn()` / `error()` runs the same pipeline. Each section below covers one semantic topic: the call pipeline, level filtering, child inheritance, colour and fallback, sink and formatter order, timestamps and time zones, runtime reconfiguration, and the hot-path cost.
+<details>
+<summary>How it works</summary>
+
+All four logging methods use the same pipeline.
 
 ### Call pipeline
 
@@ -585,13 +585,35 @@ In this order:
 
 ### Level filtering
 
-The threshold comparison happens before anything else, so a filtered entry costs one comparison and never formats, serialises or captures a stack.
+```ts
+import logger from '@chaeco/lite-log';
+
+logger.debug('Fetched user', { userId: 123 }); // filtered: level is 'info'
+logger.setLevel('debug');
+logger.debug('Fetched user', { userId: 123 }); // emitted
+```
+
+Filtered calls skip formatting, serialization and stack capture. JavaScript still evaluates arguments before calling the logger. Use `isLevelEnabled()` to guard expensive work.
 
 | Topic               | Actual behaviour                                                                                                                                                                                                                                                                                         |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Level change timing | `setLevel()` is effective for the very next call, including calls made by descendants without their own `level`. The `levelChange` listener runs after the new level is active — `getLevel()` inside it already returns the new value — and no event is emitted when the level does not actually change. |
 
 ### Child inheritance
+
+A standalone logger with its own threshold and console options:
+
+```ts
+import { Logger } from '@chaeco/lite-log';
+
+const log = new Logger({
+  name: 'payment',
+  level: 'debug',
+  console: { colors: true, timestamp: true },
+});
+
+log.info('Payment request', { amount: 100 });
+```
 
 `child()` keeps only the overrides you hand it; everything else is resolved through the parent chain at call time.
 
@@ -610,12 +632,13 @@ Colour mode renders through `%c` CSS and hands the original argument objects to 
 
 ### Sink and formatter order
 
-The console is written first, then every registered sink; a custom formatter decides the console text for both paths.
+The console gets formatted output. Sinks receive the original entry, even when console output is disabled or the host console method throws.
 
 | Topic                 | Actual behaviour                                                                                                                                                                                                                                          |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Console vs sink order | Console first, sinks second. Sinks run whether or not `console.enabled` is `true`, and every sink receives the same `LogEntry` object; clone it before mutating when sinks belong to different modules.                                                   |
-| Sink registration     | `sinks` in the constructor and in `updateConfig()` are appended, never replaced. `child({ sinks })` copies the array into the child, so those sinks only see that child.                                                                                  |
+| Sink registration     | Constructor and `updateConfig()` sinks are appended. A sink passed to `child(name, { sinks })` receives that child’s entries and those of its descendants.                                                                                                |
+| Dispatch              | Subscriptions are captured before the first sink runs. Changes inside a sink apply to the next dispatch, including changes to a child’s sinks.                                                                                                            |
 | Formatter precedence  | A custom `format.formatter` replaces the built-in text for both the console and `formatEntry()`. It receives the entry and must return a string; a throw is reported as `onError(error, 'formatter')` and the built-in format renders that entry instead. |
 
 ### Timestamps and time zones
@@ -639,13 +662,18 @@ A logger can be reconfigured after construction, and the only thing that never c
 
 A single numeric comparison guards every call, and the stack capture dominates the cost of the calls that get through.
 
-| Topic | Actual behaviour                                                                                                                                                                  |
-| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Cost  | With `includeStack: true` each emitted entry captures an `Error` stack, which dominates the cost of a call. Entries below the threshold return after a single numeric comparison. |
+| Topic | Actual behaviour                                                                                                  |
+| ----- | ----------------------------------------------------------------------------------------------------------------- |
+| Cost  | `includeStack: true` captures a stack for each emitted entry. Set it to `false` when the call site is not needed. |
+
+</details>
 
 ## Errors
 
-The library never throws: every failure below is reported through `errorHandling.onError` or `console.warn`, and logging continues.
+<details>
+<summary>Causes and remedies</summary>
+
+Sinks are called synchronously in registration order. If a sink returns a promise or thenable, rejection is reported through `onError(error, 'sink')`; delivery never waits. Detached asynchronous work must handle its own errors.
 
 | Code / message                                                                                | When it is raised                                                                                                | How to handle                                                                                                                                                    |
 | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -656,7 +684,12 @@ The library never throws: every failure below is reported through `errorHandling
 | `[lite-log] <context>: <message>`                                                             | An internal error reached the default `logger` instance, whose built-in `onError` prints it.                     | Printed once to `console.warn`, never rethrown. A logger you construct yourself has no handler until you pass one.                                               |
 | _no output_                                                                                   | An internal error occurred and `errorHandling.onError` is unset (or was disabled with `{ onError: undefined }`). | Swallowed by design. Provide `onError` while developing to see internal failures.                                                                                |
 
+</details>
+
 ## Compatibility
+
+<details>
+<summary>Supported environments</summary>
 
 | Item                      | Value                                                                   | Notes                                                                                                                                          |
 | ------------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -671,18 +704,39 @@ The library never throws: every failure below is reported through `errorHandling
 | Types                     | `dist/index.d.ts` and `dist/index.d.cts`                                | Bundled: `.d.ts` for `import`, `.d.cts` for `require`.                                                                                         |
 | Runtime dependencies      | Zero                                                                    | `package.json` has no `dependencies`, and the package is marked `sideEffects: false`.                                                          |
 
+Script tag (UMD build, global `LiteLog`):
+
+```html
+<script src="https://unpkg.com/@chaeco/lite-log/dist/index.umd.js"></script>
+<script>
+  LiteLog.logger.info('hello');
+</script>
+```
+
+</details>
+
 ## Docs
+
+<details>
+<summary>Related files</summary>
 
 | File                               | Contents                                                                                                                                              |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [README.md](README.md)             | This file: install, quick start, per-symbol API contracts, behaviour, errors, compatibility.                                                          |
 | [README.zh-CN.md](README.zh-CN.md) | Chinese edition with the same sections, tables and code blocks.                                                                                       |
 | [CHANGELOG.md](CHANGELOG.md)       | Release history and the breaking changes of each version.                                                                                             |
-| [AGENTS.md](AGENTS.md)             | Repository map, commands, conventions, gotchas and the verification checklist for coding agents.                                                      |
+| [AGENTS.md](AGENTS.md)             | Coding, compatibility and verification rules for contributors.                                                                                        |
 | [llms.txt](llms.txt)               | Hand-written, LLM-facing index: quick facts, minimal example, doc links, API lines, constraints.                                                      |
 | [llms-full.txt](llms-full.txt)     | Generated concatenation of `llms.txt`, `README.md` and `ARCHITECTURE.md` (`npm run docs:llms`); never edit by hand.                                   |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Bilingual deep dive: module layout, config resolution through the parent chain, the log pipeline, caller resolution, build outputs and quality gates. |
 
+</details>
+
 ## License
 
+<details>
+<summary>License terms</summary>
+
 MIT — see [LICENSE](./LICENSE).
+
+</details>

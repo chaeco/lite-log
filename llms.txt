@@ -4,7 +4,7 @@
 ## Quick facts
 
 - Package: `@chaeco/lite-log` — MIT, published on npm
-- Version: `0.0.12`
+- Version: `0.0.13`
 - Runtime dependencies: `0` — `package.json` has no `dependencies` field
 - Node: `>=20` (`engines.node`); repo tooling additionally needs vitest 5's `^22.12 || ^24 || >=26`
 - Module formats: ESM `dist/index.js`, CJS `dist/index.cjs`, UMD `dist/index.umd.js` (minified, global `LiteLog`); types `dist/index.d.ts` + `dist/index.d.cts`
@@ -32,7 +32,7 @@ stop();
 - [README.zh-CN](README.zh-CN.md): Chinese edition with the same sections, tables and code blocks
 - [ARCHITECTURE](ARCHITECTURE.md): module layout, config resolution through the parent chain, log pipeline, build outputs (bilingual)
 - [CHANGELOG](CHANGELOG.md): release history, breaking changes per version
-- [AGENTS.md](AGENTS.md): repository map, commands, conventions and verification checklist for coding agents
+- [AGENTS.md](AGENTS.md): coding, compatibility and verification rules for contributors
 
 ## API
 
@@ -47,16 +47,16 @@ Values exported from the package entry:
 - `info(...args: unknown[]): void` — log at `info`; writes via `console.log`
 - `warn(...args: unknown[]): void` — log at `warn`; writes via `console.warn`
 - `error(...args: unknown[]): void` — log at `error`; writes via `console.error`
-- `setLevel(level: LogLevel): void` — change the threshold; an unknown value warns and keeps the current level
+- `setLevel(level: LogLevel): void` — change the threshold; the current level is a no-op and does not pin an inherited value; invalid levels warn
 - `getLevel(): LogLevel` — effective threshold, resolved through the parent chain
 - `isLevelEnabled(level: LogLevel): boolean` — whether `level` would be emitted; call it before building expensive arguments
 - `child(name: string, options?: Pick<LoggerOptions, 'level' | 'format' | 'errorHandling' | 'console' | 'sinks'>): Logger` — namespaced logger that inherits unset options live from its parent
 - `on(type: LoggerEventType, handler: LoggerEventHandler): void` — subscribe; the same handler registered twice is stored once
 - `off(type: LoggerEventType, handler: LoggerEventHandler): void` — unsubscribe; removes every registration of that handler
-- `addSink(sink: LogSink): () => void` — register an outlet for structured entries; returns an unregister function
+- `addSink(sink: LogSink): () => void` — register an independent outlet and return an idempotent unregister function. Callbacks run in a root-to-child snapshot; changes during dispatch apply to the next dispatch
 - `formatEntry(entry: LogEntry): string` — render an entry as plain text (the same text the console shows in plain mode)
 - `updateConfig(options: LoggerOptions): void` — partial update of `level`, `console`, `format`, `errorHandling`, `sinks`
-- `configureFormat(options: Partial<FormatOptions>): void` — per-key format update; passing `undefined` restores the default
+- `configureFormat(options: Partial<FormatOptions>): void` — per-key format update; passing `undefined` restores the current inherited value, or the default at the root
 - `configureErrorHandling(options: ErrorHandlingOptions): void` — set `onError`; `undefined` stops inheritance from the parent
 
 Types exported from the package entry:
@@ -83,5 +83,5 @@ Types exported from the package entry:
 - `name` is fixed at construction; `updateConfig` ignores it.
 - A threshold change is not retroactive and no buffered entries are replayed.
 - Every public method returns synchronously: `void`, `boolean`, `LogLevel`, `Logger`, `string` or an unregister function. Nothing is queued, batched or debounced.
-- The library never throws. Internal failures (custom formatter, event listener, sink) are reported to `errorHandling.onError`; without an `onError` they are swallowed.
+- Synchronous failures in custom formatters, event listeners and sinks are reported to `errorHandling.onError` if configured. Returned sink promises/thenables report rejections via onError(error, 'sink') without blocking delivery; detached work must handle its own errors.
 - `format.enabled` is deprecated and ignored; supplying `format.formatter` is what replaces the built-in format.

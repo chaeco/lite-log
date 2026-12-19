@@ -10,6 +10,7 @@ const websiteZh = read('website/index.html');
 const websiteEn = read('website/index.en.html');
 const architecture = read('ARCHITECTURE.md');
 const pkg = JSON.parse(read('package.json')) as {
+  version: string;
   dependencies?: Record<string, string>;
   exports?: Record<string, unknown>;
 };
@@ -113,6 +114,29 @@ describe('public API is documented everywhere', () => {
 });
 
 describe('README parity', () => {
+  it.each([
+    ['en', readmeEn],
+    ['zh', readmeZh],
+  ])('keeps setup and architecture visible without nested disclosures (%s)', (_lang, md) => {
+    let depth = 0;
+    for (const tag of md.matchAll(/<\/?details(?: open)?>/g)) {
+      depth += tag[0] === '</details>' ? -1 : 1;
+      expect(depth).toBeGreaterThanOrEqual(0);
+      expect(depth).toBeLessThanOrEqual(1);
+    }
+    expect(depth).toBe(0);
+    const expanded = [...md.matchAll(/<details open>([\s\S]*?)<\/details>/g)].map(
+      (match) => match[1]
+    );
+    for (const snippet of [
+      'npm install @chaeco/lite-log',
+      "logger.info('App started')",
+      '```mermaid',
+    ]) {
+      expect(expanded.some((body) => body.includes(snippet))).toBe(true);
+    }
+  });
+
   it('keeps the same section structure in both languages', () => {
     const headings = (md: string): string[] =>
       md
@@ -218,4 +242,18 @@ describe('website demo', () => {
     expect(architecture).not.toContain('shouldLog');
     expect(architecture).not.toContain('createLogEntry');
   });
+});
+
+it('keeps both sites and public package docs on the package version', () => {
+  const lock = JSON.parse(read('package-lock.json')) as {
+    version: string;
+    packages: Record<string, { version?: string }>;
+  };
+  expect(lock.version).toBe(pkg.version);
+  expect(lock.packages[''].version).toBe(pkg.version);
+  expect(read('CHANGELOG.md')).toContain(`## [${pkg.version}]`);
+  expect(read('llms.txt')).toContain('- Version: `' + pkg.version + '`');
+  for (const readme of [readmeEn, readmeZh])
+    expect(readme).toContain(`badge/version-${pkg.version}-`);
+  for (const html of [websiteEn, websiteZh]) expect(html).toContain(`cta__note">v${pkg.version} ·`);
 });

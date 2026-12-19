@@ -1,8 +1,9 @@
 # @chaeco/lite-log
 
-lite-log 是一个面向浏览器的日志库，把带级别、时间戳与调用位置的日志条目写入控制台和 sink，零运行时依赖。
+lite-log 把浏览器日志写到控制台，也能把结构化条目交给你自己的接收函数（sink）。每条日志包含级别、UTC 时间戳和可选的调用位置，零运行时依赖。
 
 [![install via GitHub](https://img.shields.io/badge/install-github-4f46e5?logo=github)](https://github.com/chaeco/lite-log)
+[![npm version](https://img.shields.io/badge/version-0.0.13-blue.svg)](https://github.com/chaeco/lite-log/releases/tag/v0.0.13)
 [![CI](https://github.com/chaeco/lite-log/actions/workflows/ci.yml/badge.svg)](https://github.com/chaeco/lite-log/actions/workflows/ci.yml)
 [![npm bundle size](https://img.shields.io/bundlephobia/minzip/@chaeco/lite-log?color=06b6d4&label=minzipped)](https://bundlephobia.com/package/@chaeco/lite-log)
 [![license](https://img.shields.io/github/license/chaeco/lite-log?color=10b981)](./LICENSE)
@@ -13,65 +14,59 @@ lite-log 是一个面向浏览器的日志库，把带级别、时间戳与调�
 
 ## 安装
 
+<details open>
+<summary>使用 npm 安装</summary>
+
 ```bash
 npm install @chaeco/lite-log
 ```
 
-script 标签（UMD 构建，全局变量 `LiteLog`）：
-
-```html
-<script src="https://unpkg.com/@chaeco/lite-log/dist/index.umd.js"></script>
-<script>
-  LiteLog.logger.info('hello');
-</script>
-```
+</details>
 
 ## 快速开始
+
+<details open>
+<summary>输出第一条日志</summary>
 
 ```ts
 import logger from '@chaeco/lite-log';
 
 logger.info('App started');
-logger.warn('Slow response detected');
-logger.error('Request failed', new Error('timeout'));
-
-// 第一个参数是 Error 时，它的 message 成为日志消息，原始堆栈保留在 `data` 里
-logger.error(new Error('unexpected state'));
 ```
 
-浏览器主线程的控制台输出（彩色模式用 `%c` 样式渲染同样的文本）：
+浏览器输出示例：
 
 ```text
 [11:04:05.678] [app] INFO  (src/App.tsx:12) App started
 ```
 
-默认实例的 name 是 `app`，阈值是 `info`，因此在降低阈值之前 `debug()` 会被过滤掉：
+默认日志器名为 `app`，起始级别是 `info`。需要调试输出时，先调用 `logger.setLevel('debug')`。
 
-```ts
-import logger from '@chaeco/lite-log';
+</details>
 
-logger.debug('Fetched user', { userId: 123 }); // 被过滤：当前等级是 'info'
-logger.setLevel('debug');
-logger.debug('Fetched user', { userId: 123 }); // 输出
+<details open>
+<summary><strong>架构图</strong></summary>
+
+日志器先判断生效级别，再按需获取调用位置。关闭控制台输出不会关闭 sink。
+
+```mermaid
+flowchart TD
+  Logger["Logger 或子日志器"] --> Level{"达到当前级别？"}
+  Level -->|否| Skip["跳过，不创建日志条目"]
+  Level -->|是| Entry["LogEntry，可含调用位置"]
+  Entry -->|启用时| Format["格式化控制台输出"]
+  Format --> Output["console"]
+  Entry -->|原始条目| Sinks["依次传给父级到子级的 sink"]
 ```
 
-带独立阈值与控制台选项的独立 logger：
-
-```ts
-import { Logger } from '@chaeco/lite-log';
-
-const log = new Logger({
-  name: 'payment',
-  level: 'debug',
-  console: { colors: true, timestamp: true },
-});
-
-log.info('Payment request', { amount: 100 });
-```
+</details>
 
 ## API
 
-导入默认实例或类：`import logger, { Logger } from '@chaeco/lite-log'`。本节先集中列出选项接口，然后每个公开运行时导出各占一节（类、方法、`logger` 常量），最后是其余导出类型。所有成员都是同步调用；`getLevel()` 是方法调用，不是 getter。
+<details>
+<summary>配置、接口签名与类型</summary>
+
+直接使用默认实例 `logger`，或用 `Logger` 创建独立实例。所有方法均同步执行。
 
 | 导出                     | 类型     | 作用                                    |
 | ------------------------ | -------- | --------------------------------------- |
@@ -267,7 +262,7 @@ logger.error(new Error('unexpected state')); // message: 'unexpected state'
 | ------- | ---------- | ---- | ------ | --------------------------------------------------------- |
 | `level` | `LogLevel` | 是   | —      | 新阈值；作用于本 logger 以及没有自带 `level` 的所有后代。 |
 
-**返回** `void` — 新阈值对下一次调用即生效；把它设成已经生效的值是空操作，不会触发 `levelChange` 事件。
+**返回** `void`。新阈值对下一次调用生效。如果设置的值与当前生效值相同，不触发 `levelChange`，继承父级的子日志器也会继续继承。要固定相同的等级，请在创建子日志器时传入 `level`。
 
 **抛出** — 从不抛出。不在联合类型里的值（例如 `'verbose'`）会被拒绝：保留当前等级，并向 `console.warn` 写出一行 `[lite-log] Unknown log level …`。
 
@@ -391,9 +386,9 @@ log.setLevel('debug'); // 已无监听器
 | ------ | --------- | ---- | ------ | ----------------------------------------- |
 | `sink` | `LogSink` | 是   | —      | 每条被输出的日志都会收到一个 `LogEntry`。 |
 
-**返回** `() => void` — 取消注册的函数，重复调用无副作用。
+**返回** `() => void`。同一函数可以注册多次。每个取消函数只移除自己对应的那次注册，重复调用无副作用。
 
-**抛出** — 从不抛出。sink 抛错会以 `onError(error, 'sink')` 上报，其余 sink 继续执行。
+**抛出** — 从不抛出。sink 抛错或返回被拒绝的 Promise 时，会以 `onError(error, 'sink')` 上报，其余 sink 继续执行。
 
 ```ts
 import { Logger } from '@chaeco/lite-log';
@@ -568,9 +563,14 @@ console.log(logger instanceof Logger); // true
 
 `(event: LoggerEvent) => void` — `on()` 与 `off()` 接受的监听器签名。
 
+</details>
+
 ## 行为
 
-每次调用 `debug()` / `info()` / `warn()` / `error()` 都走同一条管线。下面每一节对应一个语义主题：调用管线、级别过滤、子 logger 继承、颜色与降级、sink 与 formatter 的顺序、时间戳与时区、运行时改配置，以及热路径开销。
+<details>
+<summary>运行机制与边界</summary>
+
+四个日志方法按同一顺序处理每条日志。
 
 ### 调用管线
 
@@ -585,13 +585,35 @@ console.log(logger instanceof Logger); // true
 
 ### 级别过滤
 
-阈值比较发生在最前面，因此被过滤的条目只花一次比较，不格式化、不序列化，也不抓堆栈。
+```ts
+import logger from '@chaeco/lite-log';
+
+logger.debug('Fetched user', { userId: 123 }); // 被过滤：当前等级是 'info'
+logger.setLevel('debug');
+logger.debug('Fetched user', { userId: 123 }); // 输出
+```
+
+被过滤的调用不做格式化、序列化或堆栈采集。JavaScript 会在调用前求值，所以应先用 `isLevelEnabled()` 判断是否需要构造昂贵的参数。
 
 | 主题         | 实际语义                                                                                                                                                                                   |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 级别变更时序 | `setLevel()` 对下一次调用即生效，包括没有自带 `level` 的后代发出的调用。`levelChange` 监听器在新等级生效之后执行——在监听器里调用 `getLevel()` 已经拿到新值；等级没有真正变化时不触发事件。 |
 
 ### 子 logger 继承
+
+带独立阈值与控制台选项的独立 logger：
+
+```ts
+import { Logger } from '@chaeco/lite-log';
+
+const log = new Logger({
+  name: 'payment',
+  level: 'debug',
+  console: { colors: true, timestamp: true },
+});
+
+log.info('Payment request', { amount: 100 });
+```
 
 `child()` 只保存你传入的覆盖项，其余项在调用时沿父链解析。
 
@@ -610,12 +632,13 @@ console.log(logger instanceof Logger); // true
 
 ### sink 与 formatter 的顺序
 
-先写控制台，再依次调用所有 sink；自定义 formatter 决定两条路径上的控制台文本。
+控制台展示格式化文本，sink 接收原始条目。即便关闭控制台或宿主的输出方法抛错，sink 仍会执行。
 
 | 主题                 | 实际语义                                                                                                                                                                   |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 控制台与 sink 的顺序 | 先控制台，后 sink。无论 `console.enabled` 是否为 `true`，sink 都会执行；所有 sink 收到同一个 `LogEntry` 对象——由不同模块维护时请先拷贝再修改。                             |
-| sink 注册            | 构造函数与 `updateConfig()` 里的 `sinks` 都是追加，不是替换。`child({ sinks })` 会把数组拷贝到子 logger，因此这些 sink 只看到该子 logger 的日志。                          |
+| sink 注册            | 构造函数和 `updateConfig()` 都追加 sink。传给 `child(name, { sinks })` 的 sink 接收该子日志器及其后代的日志。                                                              |
+| 派发时机             | 第一个 sink 执行前，系统已确定本次所有回调及其顺序。回调中增删的 sink 从下一次派发起生效，修改子级订阅也一样。                                                             |
 | Formatter 优先级     | 自定义 `format.formatter` 同时替换控制台与 `formatEntry()` 的内置文本。它收到条目并必须返回字符串；抛错会以 `onError(error, 'formatter')` 上报，该条日志改用内置格式渲染。 |
 
 ### 时间戳与时区
@@ -639,13 +662,18 @@ console.log(logger instanceof Logger); // true
 
 每次调用都由一次数值比较把关，真正输出的调用里主要开销是抓堆栈。
 
-| 主题 | 实际语义                                                                                                                         |
-| ---- | -------------------------------------------------------------------------------------------------------------------------------- |
-| 开销 | `includeStack: true` 时每条被输出的日志都要抓一个 `Error` 堆栈，这是一次调用里的主要开销。低于阈值的条目只做一次数值比较就返回。 |
+| 主题 | 实际语义                                                                                         |
+| ---- | ------------------------------------------------------------------------------------------------ |
+| 开销 | `includeStack: true` 会为每条输出的日志采集堆栈。不需要调用位置时，设为 `false` 即可跳过这一步。 |
+
+</details>
 
 ## 错误
 
-本库从不抛异常：下面每种失败都通过 `errorHandling.onError` 或 `console.warn` 上报，日志流程继续。
+<details>
+<summary>触发条件与处理方式</summary>
+
+sink 按注册顺序同步执行。返回的 Promise 或 thenable 若被拒绝，会通过 `onError(error, 'sink')` 上报，不阻塞后续派发。未返回的异步任务仍须自行处理错误。
 
 | 报错 / 消息                                                                                   | 触发条件                                                                                  | 处理方式                                                                                                   |
 | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -656,7 +684,12 @@ console.log(logger instanceof Logger); // true
 | `[lite-log] <context>: <message>`                                                             | 内部错误到了默认 `logger` 实例，由它内置的 `onError` 打印。                               | 向 `console.warn` 打印一次，绝不重抛。自己 `new` 出来的 logger 在你传入处理器之前不会有任何处理。          |
 | _无输出_                                                                                      | 发生内部错误，而 `errorHandling.onError` 未设置（或用 `{ onError: undefined }` 关掉了）。 | 设计上静默吞掉。开发期请提供 `onError` 以便看到内部失败。                                                  |
 
+</details>
+
 ## 兼容性
+
+<details>
+<summary>支持的环境与版本</summary>
 
 | 项目               | 取值                                                                   | 说明                                                                                                        |
 | ------------------ | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
@@ -671,18 +704,39 @@ console.log(logger instanceof Logger); // true
 | 类型               | `dist/index.d.ts` 与 `dist/index.d.cts`                                | 自带类型：`.d.ts` 给 `import`，`.d.cts` 给 `require`。                                                      |
 | 运行时依赖         | 零                                                                     | `package.json` 没有 `dependencies`，并标记 `sideEffects: false`。                                           |
 
+script 标签（UMD 构建，全局变量 `LiteLog`）：
+
+```html
+<script src="https://unpkg.com/@chaeco/lite-log/dist/index.umd.js"></script>
+<script>
+  LiteLog.logger.info('hello');
+</script>
+```
+
+</details>
+
 ## 文档
+
+<details>
+<summary>相关文件与用途</summary>
 
 | 文件                               | 内容                                                                                      |
 | ---------------------------------- | ----------------------------------------------------------------------------------------- |
 | [README.md](README.md)             | 英文版 README：安装、快速开始、逐符号 API 契约、行为、错误、兼容性。                      |
 | [README.zh-CN.md](README.zh-CN.md) | 中文版 README，章节、表格与代码块与英文版一一对应。                                       |
 | [CHANGELOG.md](CHANGELOG.md)       | 版本历史与每个版本的破坏性变更。                                                          |
-| [AGENTS.md](AGENTS.md)             | 仓库地图、命令、约定、坑点以及给编码 agent 的验证清单。                                   |
+| [AGENTS.md](AGENTS.md)             | 代码改动、兼容性和验证规则。                                                              |
 | [llms.txt](llms.txt)               | 手写、面向 LLM 的索引：快速事实、最小示例、文档链接、API 清单、约束。                     |
 | [llms-full.txt](llms-full.txt)     | 由 `llms.txt`、`README.md`、`ARCHITECTURE.md` 拼接生成（`npm run docs:llms`），不要手改。 |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 中英双语深入说明：模块分层、配置沿父链解析、日志管线、调用位置解析、构建产物、质量门槛。  |
 
+</details>
+
 ## 许可证
 
+<details>
+<summary>许可条款</summary>
+
 MIT —— 见 [LICENSE](./LICENSE)。
+
+</details>

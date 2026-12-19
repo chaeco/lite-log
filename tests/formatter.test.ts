@@ -182,6 +182,17 @@ describe('safeStringify', () => {
     expect(safeStringify({ a: 1, b: [2] })).toBe('{"a":1,"b":[2]}');
   });
 
+  it('only marks ancestor references as circular when BigInt triggers the fallback', () => {
+    const shared = { id: 42n };
+    const root: Record<string, unknown> = { a: shared, b: [shared] };
+    root.self = root;
+    expect(JSON.parse(safeStringify(root))).toEqual({
+      a: { id: '42n' },
+      b: [{ id: '42n' }],
+      self: '[Circular]',
+    });
+  });
+
   it('handles circular references without throwing', () => {
     const circular: Record<string, unknown> = { a: 1 };
     circular.self = circular;

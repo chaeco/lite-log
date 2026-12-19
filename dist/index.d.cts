@@ -71,7 +71,7 @@ interface LogEntry {
 }
 /**
  * 日志出口：每条通过等级过滤的日志都会调用一次，与 console 是否启用无关
- * @remarks 抛出的异常会交给 `errorHandling.onError`（context 为 'sink'），不影响其他 sink。
+ * @remarks 同步抛错及返回的 Promise/thenable 拒绝均交给 `errorHandling.onError`（context 为 'sink'），不影响其他 sink。
  */
 type LogSink = (entry: LogEntry) => void;
 /**
@@ -110,7 +110,7 @@ interface FormatOptions {
     timeZone?: 'local' | 'utc';
     /**
      * 自定义格式化函数
-     * @remarks 传入 `undefined` 可清除已设置的自定义 formatter 并回到默认格式。
+     * @remarks 传入 `undefined` 清除本层覆盖，继续继承父级；没有上级时回到内置格式。
      */
     formatter?: (entry: LogEntry) => string;
     /** 是否包含调用栈信息，默认为 true */
@@ -179,8 +179,8 @@ declare class Logger {
     off(type: LoggerEventType, handler: LoggerEventHandler): void;
     /**
      * 注册日志出口（上报、缓冲、脱敏……）
-     * @returns 取消注册的函数
-     * @remarks 父级注册的 sink 同时接收子 logger 的日志；sink 抛错不会影响其他 sink。
+     * @returns 只取消本次注册的函数，可重复调用。
+     * @remarks 按父级到子级派发；回调中增删的 sink 从下一次派发起生效。
      */
     addSink(sink: LogSink): () => void;
     /** 把一条日志渲染为纯文本（与 console 纯文本模式一致，供 sink 复用） */

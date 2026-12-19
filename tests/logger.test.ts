@@ -292,6 +292,59 @@ describe('sinks', () => {
     expect(sink).toHaveBeenCalledOnce();
   });
 
+  it('unregisters only the subscription returned by addSink, even with the same callback', () => {
+    const calls: string[] = [];
+    const shared = () => {
+      calls.push('shared');
+    };
+    const log = new Logger({ sinks: [shared, () => calls.push('middle')] });
+    const stop = log.addSink(shared);
+    stop();
+    log.info('once');
+    stop();
+    log.info('twice');
+    expect(calls).toEqual(['shared', 'middle', 'shared', 'middle']);
+  });
+
+  it('takes one root-to-child snapshot before dispatching to sinks', () => {
+    const calls: string[] = [];
+    const parent = new Logger();
+    const child = parent.child('checkout');
+    const removeChild = child.addSink(() => calls.push('original'));
+    const removeFirst = parent.addSink(() => {
+      calls.push('first');
+      removeFirst();
+      removeChild();
+      child.addSink(() => calls.push('replacement'));
+    });
+    parent.addSink(() => calls.push('second'));
+    child.info('before');
+    child.info('after');
+    expect(calls).toEqual(['first', 'second', 'original', 'second', 'replacement']);
+  });
+
+  it('continues after a sink throws a value without a string representation', () => {
+    const onError = vi.fn();
+    const next = vi.fn();
+    const log = new Logger({ errorHandling: { onError } });
+    log.addSink(() => {
+      throw Object.create(null);
+    });
+    log.addSink(next);
+    log.warn('still delivered');
+    expect(next).toHaveBeenCalledOnce();
+    expect(onError).toHaveBeenCalledWith(expect.any(Error), 'sink');
+  });
+
+  it('keeps sinks independent of a throwing host console', () => {
+    const sink = vi.fn();
+    logSpy.mockImplementationOnce(() => {
+      throw new Error('console offline');
+    });
+    new Logger({ sinks: [sink] }).info('saved');
+    expect(sink).toHaveBeenCalledWith(expect.objectContaining({ message: 'saved' }));
+  });
+
   it('isolates throwing sinks', () => {
     const onError = vi.fn();
     const healthy = vi.fn();
@@ -365,6 +418,16 @@ describe('child()', () => {
     parent.setLevel('debug');
     expect(child.getLevel()).toBe('error');
     expect(parent.getLevel()).toBe('debug');
+  });
+
+  it('keeps inheriting after an unchanged setLevel but honors a creation override', () => {
+    const parent = new Logger();
+    const child = parent.child('following');
+    const pinned = parent.child('pinned', { level: 'info' });
+    child.setLevel('info');
+    parent.setLevel('warn');
+    expect(child.getLevel()).toBe('warn');
+    expect(pinned.getLevel()).toBe('info');
   });
 
   it('inherits console changes made after creation', () => {

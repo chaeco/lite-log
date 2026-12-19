@@ -25,7 +25,19 @@ function normalizeLevel(value) {
     return hasOwn(LEVEL_PRIORITY, level) ? level : undefined;
 }
 function toError(value) {
-    return value instanceof Error ? value : new Error(String(value));
+    try {
+        return value instanceof Error ? value : new Error(String(value));
+    }
+    catch (_a) {
+        // 例如没有原型的对象不支持 String(value)，不能让错误上报打断其余回调。
+        return new Error('Unprintable thrown value');
+    }
+}
+/** 只观察返回的 Promise/thenable；普通返回值忽略，绝不等待或改变同步派发顺序。 */
+function observeRejection(value, rejected) {
+    if (value !== null && (typeof value === 'object' || typeof value === 'function')) {
+        void Promise.resolve(value).catch(rejected);
+    }
 }
 function warnInvalidLevel(value) {
     if (typeof console !== 'undefined' && typeof console.warn === 'function') {
@@ -132,7 +144,10 @@ class Logger {
         }
     }
     setFormatOption(key, value) {
-        this.formatOverride[key] = value;
+        if (value === undefined)
+            delete this.formatOverride[key];
+        else
+            this.formatOverride[key] = value;
     }
     /** 更新错误处理（`onError: undefined` 表示本层不处理，也不继承父级） */
     configureErrorHandling(options) {
@@ -181,13 +196,15 @@ class Logger {
     // ─── 日志出口 ─────────────────────────────────────────────
     /**
      * 注册日志出口（上报、缓冲、脱敏……）
-     * @returns 取消注册的函数
-     * @remarks 父级注册的 sink 同时接收子 logger 的日志；sink 抛错不会影响其他 sink。
+     * @returns 只取消本次注册的函数，可重复调用。
+     * @remarks 按父级到子级派发；回调中增删的 sink 从下一次派发起生效。
      */
     addSink(sink) {
-        this.sinks.push(sink);
+        // 每次注册有独立身份，避免误删构造参数或同一函数的其他注册。
+        const subscription = (entry) => sink(entry);
+        this.sinks.push(subscription);
         return () => {
-            const index = this.sinks.indexOf(sink);
+            const index = this.sinks.indexOf(subscription);
             if (index > -1)
                 this.sinks.splice(index, 1);
         };
@@ -268,7 +285,9 @@ class Logger {
         if (!handler)
             return;
         try {
-            handler(error, context);
+            observeRejection(handler(error, context), () => {
+                /* 错误处理器不可递归上报。 */
+            });
         }
         catch (_a) {
             /* 防止错误处理本身再次抛错造成递归 */
@@ -354,8 +373,14 @@ class Logger {
                 : entry.level === 'debug'
                     ? ((_a = console.debug) !== null && _a !== void 0 ? _a : console.log)
                     : console.log;
-        if (typeof method === 'function')
-            method(...parts);
+        if (typeof method !== 'function')
+            return;
+        try {
+            method.call(console, ...parts);
+        }
+        catch (_b) {
+            // 宿主可能替换了 console；不要再用它报告自身故障或中断 sink 派发。
+        }
     }
     /** 自定义 formatter 优先；抛错时回退默认格式并经 onError 上报 */
     runCustomFormatter(entry, format) {
@@ -381,20 +406,18 @@ class Logger {
         };
     }
     deliverToSinks(entry) {
-        // 只有链上存在 sink 时才收集，避免每条日志都分配数组
-        const chain = this.sinks.length > 0 ? [this] : [];
-        let node = this.parent;
-        while (node) {
-            if (node.sinks.length > 0)
-                chain.unshift(node);
-            node = node.parent;
+        // 派发前冻结整条父链的订阅顺序；父级回调也可能修改子级订阅。
+        let snapshots = this.sinks.length ? [this.sinks.slice()] : undefined;
+        for (let node = this.parent; node; node = node.parent) {
+            if (node.sinks.length)
+                (snapshots !== null && snapshots !== void 0 ? snapshots : (snapshots = [])).push(node.sinks.slice());
         }
-        if (chain.length === 0)
+        if (!snapshots)
             return;
-        for (const owner of chain) {
-            for (const sink of owner.sinks) {
+        for (const group of snapshots.reverse()) {
+            for (const sink of group) {
                 try {
-                    sink(entry);
+                    observeRejection(sink(entry), (reason) => this.callOnError(toError(reason), 'sink'));
                 }
                 catch (error) {
                     this.callOnError(toError(error), 'sink');

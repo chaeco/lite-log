@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   CallerInfoHelper,
   parseStackFrame,
@@ -122,6 +122,16 @@ describe('pickCallerFrame', () => {
     expect(picked?.frameIndex).toBe(4);
   });
 
+  it('keeps user frames with native in the filename', () => {
+    const lines = [frame('tap', 'src/native-bridge.ts', 8), frame('wrapper', 'src/wrap.ts', 1)];
+    expect(pickCallerFrame(lines, 0)?.frame).toEqual({ file: 'src/native-bridge.ts', line: 8 });
+  });
+
+  it('keeps Firefox frames with an Error prefix and a scoped URL', () => {
+    const lines = ['ErrorBoundary@https://example.test/src/@app/view.js:12:2'];
+    expect(pickCallerFrame(lines, 0)?.frame).toEqual({ file: '/src/@app/view.js', line: 12 });
+  });
+
   it('returns null when the stack is shorter than requested', () => {
     const stack = ['Error', frame('CallerInfoHelper.getCallerInfo', 'src/x.ts', 1)];
     expect(pickCallerFrame(stack, 3)).toBeNull();
@@ -129,6 +139,38 @@ describe('pickCallerFrame', () => {
 });
 
 describe('CallerInfoHelper.getCallerInfo()', () => {
+  it('does not overwrite a read-only stack limit', () => {
+    const original = globalThis.Error;
+    class FrozenLimit extends original {}
+    Object.defineProperty(FrozenLimit, 'stackTraceLimit', { value: 50, writable: false });
+    try {
+      vi.stubGlobal('Error', FrozenLimit);
+      new CallerInfoHelper().getCallerInfo();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(FrozenLimit.stackTraceLimit).toBe(50);
+  });
+
+  it('ignores structured stacks supplied by host instrumentation', () => {
+    const original = globalThis.Error;
+    try {
+      vi.stubGlobal(
+        'Error',
+        class extends original {
+          constructor() {
+            super();
+            Object.defineProperty(this, 'stack', { value: [] });
+          }
+        }
+      );
+      const caller = new CallerInfoHelper().getCallerInfo();
+      expect(caller).toEqual({});
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('returns the calling file and line', () => {
     const result = new CallerInfoHelper().getCallerInfo();
     expect(result.file).toContain('caller-info.test.ts');

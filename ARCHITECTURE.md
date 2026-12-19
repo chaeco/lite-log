@@ -41,7 +41,7 @@ child.format       → 自身 format 覆盖  → 父级 format 覆盖  → 内�
 child.onError      → 自身 onError      → 父级 onError      → 无
 ```
 
-因此 `child()` 不复制配置快照：父级 `setLevel()` / `updateConfig({ console })` / `configureFormat()` 会实时作用于整棵子树；子级显式传入的覆盖项固定在该子级上。format 选项按 key 解析，所以"只覆盖颜色、其余继承"是成立的。
+因此 `child()` 不复制配置快照：父级 `setLevel()` / `updateConfig({ console })` / `configureFormat()` 会实时作用于整棵子树；创建时显式传入的覆盖项固定在该子级上。调用 `setLevel()` 设置与当前相同的值不会改变继承关系。format 选项按 key 解析，所以"只覆盖颜色、其余继承"是成立的。
 
 ### 日志调用流程
 
@@ -52,11 +52,11 @@ child.onError      → 自身 onError      → 父级 onError      → 无
   ▼
 Logger.log('info', ...)
   │
-  ├─ 1. isLevelEnabled('info') ──► 低于阈值直接返回（~0.05 µs，不处理参数）
+  ├─ 1. isLevelEnabled('info') ──► 低于阈值直接返回（不捕获堆栈、不格式化）
   │
   ├─ 2. 参数归一
-  │       message = 第一个字符串参数（或 Error.message）
-  │       data    = 其余参数组成的数组（始终是数组）
+  │       message = 首参数是字符串时取该字符串，是 Error 时取其消息，否则为空串
+  │       data    = 首参数为字符串时只保留其余参数，否则全部保留；没有数据则为 undefined
   │
   ├─ 3. 调用位置（includeStack 为 true 时）
   │       CallerInfoHelper.getCallerInfo(3)
@@ -75,7 +75,8 @@ Logger.log('info', ...)
   │                      消息与数据不参与格式串拼接，% 不会被 console 解释
   │
   └─ 6. Sink（父链上通过 addSink 注册的所有 sink）
-          逐个 try/catch，抛错走 onError('sink')，不影响其它 sink
+          按从父到子的顺序创建订阅快照，再逐一派发；增删从下一次派发生效。
+          每次注册可单独取消；sink 抛错或返回的 Promise 被拒绝时走 onError('sink')，不影响其他 sink。
 ```
 
 ### 调用位置解析
@@ -87,7 +88,7 @@ getCallerInfo(skipFrames)
   ├─ 只有“目标帧恰好落在理论位置”时才写缓存
   │     被 node_modules / node:internal 过滤过 → 不缓存（避免跨调用点污染）
   ├─ 目标帧缺位置信息时才向后扫描有限帧数
-  └─ 路径处理：C:\… 原样保留；file:// 还原为文件路径；http(s):// 只保留 pathname
+  └─ 路径处理：C:\… 原样保留；file:// 还原为文件路径；http(s):// 保留路径与查询串
 ```
 
 ### 子 Logger
@@ -143,7 +144,7 @@ Dependencies point one way: `logger → utils`. Utils never import the logger, s
 
 ### Config model: a single owner
 
-Config is no longer split between `Logger` and `LogFormatter`. `Logger` stores its own **overrides** and resolves them through the parent chain:
+`Logger` stores its own **overrides** and resolves them through the parent chain:
 
 ```
 child.level        → own level        → parent level        → 'info'
@@ -152,7 +153,7 @@ child.format       → own format       → parent format       → built-in def
 child.onError      → own onError      → parent onError      → none
 ```
 
-`child()` therefore stores no config snapshot: `setLevel()` / `updateConfig({ console })` / `configureFormat()` on the parent apply to the whole tree immediately, while explicit child overrides stay pinned to that child. Format options resolve per key, so "override only colours, inherit the rest" works.
+`child()` therefore stores no config snapshot: `setLevel()` / `updateConfig({ console })` / `configureFormat()` on the parent apply to the whole tree immediately, while explicit creation overrides stay pinned. Calling `setLevel()` with the current level does not change inheritance. Format options resolve per key, so "override only colours, inherit the rest" works.
 
 ### Log call flow
 
@@ -163,11 +164,11 @@ User code
   ▼
 Logger.log('info', ...)
   │
-  ├─ 1. isLevelEnabled('info') ──► below threshold → return (~0.05 µs, args untouched)
+  ├─ 1. isLevelEnabled('info') ──► below threshold → return (no stack capture or formatting)
   │
   ├─ 2. Argument normalisation
-  │       message = first string arg (or Error.message)
-  │       data    = array of the remaining args (always an array)
+  │       message = leading string or leading Error's message, otherwise empty
+  │       data    = args except a leading string; includes a leading Error; absent if empty
   │
   ├─ 3. Caller info (when includeStack is true)
   │       CallerInfoHelper.getCallerInfo(3)
@@ -187,7 +188,9 @@ Logger.log('info', ...)
   │                      so user % sequences are not interpreted by console
   │
   └─ 6. Sinks (everything registered via addSink on the parent chain)
-          each in try/catch; failures go to onError('sink') and never block others
+          snapshot all registrations from root to child before delivery; changes
+          apply next time. Each registration has its own removal function.
+          Report synchronous failures and returned promise rejections via onError('sink'); never await delivery.
 ```
 
 ### Caller resolution
@@ -200,7 +203,7 @@ getCallerInfo(skipFrames)
   ├─ caches only when the target frame sits at its theoretical position
   │     filtered frames (node_modules / node:internal) → not cached (no cross-site pollution)
   ├─ scans a bounded number of extra frames only when the target lacks a position
-  └─ paths: C:\… untouched; file:// restored to a file path; http(s):// keeps pathname only
+  └─ paths: C:\… untouched; file:// restored to a file path; http(s):// keeps path and query
 ```
 
 ### Child loggers

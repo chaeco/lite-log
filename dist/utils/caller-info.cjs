@@ -7,25 +7,26 @@
  * 兼容浏览器与 Node.js 运行时（V8 / SpiderMonkey / JavaScriptCore）。
  */
 /**
- * 跳过多少帧之后才开始查找调用者（0 = 返回 `getCallerInfo` 自身的调用者）
+ * 默认跳过一个帧，即 `getCallerInfo` 自身。
  * @remarks 使用固定帧数而不是"方法名匹配"：
  * 方法名匹配会把用户自己的 `log()` / `error()` 包装函数误判成内部帧，
  * 且依赖压缩构建后的行为；帧数是确定的，不会被压缩或重命名影响。
  */
 const DEFAULT_SKIP_FRAMES = 1;
-/** 目标帧缺少数位置信息时，最多继续向后扫描的帧数 */
+/** 目标帧缺少位置信息时，最多继续向后扫描的帧数 */
 const MAX_EXTRA_FRAMES = 8;
-/** 这些路径不是"用户代码"，不作为调用者返回 */
-const IGNORED_PATH_PATTERNS = ['node:internal', 'node_modules', '<anonymous>', 'native'];
+/** 只匹配依赖目录的完整路径段，避免跳过同名的业务文件。 */
+const NODE_MODULES_PATH = /(?:^|[\\/])node_modules(?:[\\/]|$)/;
 const V8_NAMED_FRAME = /^at\s+.*?\s+\((.+):(\d+):(\d+)\)$/;
 const V8_ANONYMOUS_FRAME = /^at\s+(?:async\s+)?(.+):(\d+):(\d+)$/;
-const LEGACY_FRAME = /^(?:.*@)?(.+):(\d+):(\d+)$/;
+// Firefox / Safari 的首个 @ 分隔函数名；后续 @ 可能属于 URL 中的包名。
+const LEGACY_FRAME = /^(?:[^@/\\]*@)?(.+):(\d+):(\d+)$/;
 /**
  * 简化堆栈里的路径
  * @remarks
  * - `http(s)://`：保留 origin 之后的路径部分（浏览器里更有意义）
  * - `file://`：还原为文件系统路径（Windows 盘符去掉前导 `/`）
- * - 其它协议与普通路径：原样返回
+ * - 其它协议优先取 pathname，普通路径原样返回
  *
  * 注意：只有包含 `://` 的字符串才会被当作 URL 解析。
  * `C:\Users\a.ts` 这类 Windows 路径传给 `new URL()` 不会抛错，
@@ -70,7 +71,10 @@ function parseStackFrame(line) {
 function isIgnoredPath(file) {
     if (!file)
         return true;
-    return IGNORED_PATH_PATTERNS.some((pattern) => file.includes(pattern));
+    return (file === 'native' ||
+        file === '<anonymous>' ||
+        file.startsWith('node:internal') ||
+        NODE_MODULES_PATH.test(file));
 }
 /**
  * 从已拆分的堆栈行中选出目标帧
@@ -81,7 +85,7 @@ function pickCallerFrame(lines, skip) {
     let frameIndex = 0;
     for (const raw of lines) {
         const line = raw.trim();
-        if (!line || line.startsWith('Error'))
+        if (!line || line === 'Error' || line.startsWith('Error:'))
             continue;
         const frame = parseStackFrame(line);
         if (!frame)
@@ -112,7 +116,7 @@ class CallerInfoHelper {
      */
     getCallerInfo(skipFrames = DEFAULT_SKIP_FRAMES) {
         const skip = Number.isFinite(skipFrames) ? Math.max(0, Math.floor(skipFrames)) : 0;
-        // 第一遍：把 stackTraceLimit 降到“刚好够目标帧”再抓取，V8 上便宜约 2-3 倍。
+        // 第一遍只采集目标帧及一个备用帧，避免解析整条堆栈。
         //
         // 两个坑：
         // 1. V8 在 `new Error()` 构造时就采集帧，所以 limit 必须在构造前设置、在 finally 里还原。
@@ -120,22 +124,20 @@ class CallerInfoHelper {
         const fastLimit = skip + 2;
         const previousLimit = typeof Error.stackTraceLimit === 'number' ? Error.stackTraceLimit : undefined;
         let fastStack;
-        if (previousLimit !== undefined && previousLimit > fastLimit) {
-            try {
-                Error.stackTraceLimit = fastLimit;
-                fastStack = new Error().stack;
-            }
-            catch (_a) {
-                fastStack = new Error().stack;
-            }
-            finally {
-                Error.stackTraceLimit = previousLimit;
-            }
-        }
-        else {
+        const fastLowered = previousLimit !== undefined &&
+            previousLimit > fastLimit &&
+            Reflect.set(Error, 'stackTraceLimit', fastLimit);
+        try {
             fastStack = new Error().stack;
         }
-        if (!fastStack)
+        catch (_a) {
+            return {};
+        }
+        finally {
+            if (fastLowered)
+                Reflect.set(Error, 'stackTraceLimit', previousLimit);
+        }
+        if (typeof fastStack !== 'string' || !fastStack)
             return {};
         const fastLines = fastStack.split('\n', fastLimit + 1);
         const key = `${skip}|${hashLines(fastLines.slice(0, skip + 2))}`;
@@ -158,22 +160,20 @@ class CallerInfoHelper {
         // 目标帧可能被过滤掉：用更深的限制重抓一次（此路径不缓存，避免键截断问题）
         const deepLimit = skip + 2 + MAX_EXTRA_FRAMES;
         let deepStack;
-        if (previousLimit !== undefined && previousLimit > deepLimit) {
-            try {
-                Error.stackTraceLimit = deepLimit;
-                deepStack = new Error().stack;
-            }
-            catch (_b) {
-                deepStack = new Error().stack;
-            }
-            finally {
-                Error.stackTraceLimit = previousLimit;
-            }
-        }
-        else {
+        const deepLowered = previousLimit !== undefined &&
+            previousLimit > deepLimit &&
+            Reflect.set(Error, 'stackTraceLimit', deepLimit);
+        try {
             deepStack = new Error().stack;
         }
-        if (!deepStack)
+        catch (_b) {
+            return {};
+        }
+        finally {
+            if (deepLowered)
+                Reflect.set(Error, 'stackTraceLimit', previousLimit);
+        }
+        if (typeof deepStack !== 'string' || !deepStack)
             return {};
         const deepFound = pickCallerFrame(deepStack.split('\n', deepLimit + 1), skip);
         if (!deepFound)

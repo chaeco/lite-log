@@ -167,13 +167,19 @@ export function safeStringify(value: unknown): string {
   }
 
   try {
-    const seen = new WeakSet<object>();
-    const json = JSON.stringify(value, (_key: string, item: unknown) => {
+    // JSON 替换器的 this 是当前属性的容器；只把祖先链上的对象视作循环。
+    const ancestors: object[] = [];
+    const active = new WeakSet<object>();
+    const json = JSON.stringify(value, function (this: object, _key: string, item: unknown) {
       if (typeof item === 'bigint') return `${item.toString()}n`;
       if (item instanceof Error) return `[${item.name}: ${item.message}]`;
       if (typeof item === 'object' && item !== null) {
-        if (seen.has(item)) return '[Circular]';
-        seen.add(item);
+        while (ancestors.length && ancestors[ancestors.length - 1] !== this) {
+          active.delete(ancestors.pop()!);
+        }
+        if (active.has(item)) return '[Circular]';
+        ancestors.push(item);
+        active.add(item);
       }
       return item;
     });

@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.0.13] - 2026-12-19
+
+### Fixed
+
+- 子 logger 清除本层格式配置后恢复父级当前值，而非跳过父级直接回到内置默认值。
+- sink 返回的 Promise 或 thenable 拒绝时走 `onError(error, 'sink')`，不阻塞其他 sink；错误处理器自身的异步失败不会重复上报。
+- 同一次日志派发使用固定的订阅顺序，并只取消指定的一次订阅；回调中增删订阅从下一次派发生效。
+- 修正浏览器调用栈包含 `@` 的路径、宿主不允许更改栈深时的回退，以及控制台输出异常不应中断 sink 的情况。
+
 ## [0.0.12] - 2026-12-11
 
 > 本版仅包含开发工具链与包元数据（`engines`、README、CI）调整，运行时代码与 0.0.11 一致。
